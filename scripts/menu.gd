@@ -46,7 +46,7 @@ func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sf := SystemFont.new()
-	sf.font_names = PackedStringArray(["Bahnschrift", "Segoe UI", "DejaVu Sans", "Liberation Sans", "Arial"])
+	sf.font_names = PackedStringArray(["Bahnschrift", "Segoe UI", "Avenir Next", "Helvetica Neue", "DejaVu Sans", "Liberation Sans", "Arial"])
 	sf.multichannel_signed_distance_field = true
 	sf.msdf_pixel_range = 8
 	font = sf
