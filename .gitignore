@@ -1,0 +1,12 @@
+# Godot's import cache and editor settings (rebuilt when the project is opened)
+.godot/
+*.import
+# exported builds and release zips (they go into GitHub Releases, not the repository)
+build/
+*.zip
+*.exe
+*.pck
+# export secrets, if any
+export_credentials.cfg
+.DS_Store
+Thumbs.db

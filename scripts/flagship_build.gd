@@ -1,0 +1,404 @@
+extends "res://scripts/warship_build.gd"
+## flagship_build.gd - the meshes of the flagship ESV DAWNBREAKER. It is built about 980 units long, like the
+## Meridian, and shown three times bigger (its node is scaled by 3), so it is about 15 km long.
+##
+## It uses all of the Meridian's building code (warship_build.gd) with its own tables, and adds what the Meridian
+## does not have:
+##   * the main gun is INSIDE the hull: its muzzle opens in the armoured bow face, under a pointed prow that reaches
+##     out over it, and the accelerator coils that drive the shell show along a trench on the spine (they light up
+##     from the back while the gun charges)
+##   * two secondary MAC guns, also inside the hull: their muzzles open in the corners of the bow face, one on each
+##     side of the main gun, each with a ring of blue light
+##   * dark gunmetal plating in long panels with thin seams, a three-tier command tower, five engines
+## Numbers are in sketch space (+y DOWN), like warship_build.gd.
+
+# z, deck half-width, deck y, beam, upper knuckle y, lower knuckle y, keel half-width, keel y, trench half-width, depth
+const F_HULL := [
+	[-480.0, 76.0, -84.0, 104.0, -52.0, 40.0, 50.0, 70.0, 0.0, 0.0],
+	[-450.0, 82.0, -88.0, 110.0, -56.0, 40.0, 48.0, 72.0, 0.0, 0.0],
+	[-400.0, 84.0, -90.0, 112.0, -58.0, 40.0, 46.0, 74.0, 0.0, 0.0],
+	[-300.0, 84.0, -90.0, 112.0, -58.0, 40.0, 46.0, 74.0, 0.0, 0.0],
+	[-292.0, 84.0, -90.0, 112.0, -58.0, 40.0, 46.0, 74.0, 12.0, 10.0],
+	[120.0, 84.0, -90.0, 112.0, -58.0, 40.0, 46.0, 74.0, 12.0, 10.0],
+	[220.0, 80.0, -86.0, 106.0, -55.0, 38.0, 44.0, 70.0, 12.0, 10.0],
+	[310.0, 72.0, -80.0, 96.0, -50.0, 35.0, 40.0, 64.0, 12.0, 10.0],
+	[390.0, 62.0, -72.0, 84.0, -44.0, 31.0, 36.0, 56.0, 12.0, 9.0],
+	[440.0, 56.0, -66.0, 76.0, -40.0, 28.0, 33.0, 50.0, 12.0, 8.0],
+	[456.0, 54.0, -63.0, 73.0, -38.0, 27.0, 32.0, 48.0, 0.0, 0.0],
+	[500.0, 48.0, -56.0, 64.0, -33.0, 24.0, 28.0, 42.0, 0.0, 0.0],
+]
+# x, y, throat radius, exit radius, length: one big engine in the middle and four round it
+const F_ENGINES := [[0.0, -6.0, 40.0, 50.0, 96.0], [-82.0, -42.0, 20.0, 26.0, 58.0], [82.0, -42.0, 20.0, 26.0, 58.0],
+	[-80.0, 36.0, 18.0, 24.0, 54.0], [80.0, 36.0, 18.0, 24.0, 54.0]]
+const MUZZLE_R := 22.0           # the main gun's bore
+const MUZZLE_Y := -2.0           # its centre in the bow face (sketch space)
+const BORE_LEN := 190.0          # how far back into the bow you can see down the bore
+const MAC_X := 47.0              # the secondary MACs: their muzzles beside the main gun
+const MAC_R := 9.0
+const PROW_TIP := 598.0          # the pointed prow reaches out this far over the muzzles
+const COIL_Z := Vector2(-270, 420)
+const COILS := 16
+const TOWER := [58.0, -462.0, -330.0]     # half-width, back and front of the tower's foot
+
+# the same measurements as variables, so a smaller class (cruiser_build.gd) can put in its own
+var muzzle_r := MUZZLE_R
+var muzzle_cy := MUZZLE_Y
+var bore_len := BORE_LEN
+var mac_x := MAC_X
+var mac_r := MAC_R
+var prow_tip := PROW_TIP
+var prow_top := Vector2(4.0, -40.0)        # the tip of the prow: top corner (x, y)
+var chin_top_x := 14.0                     # how wide the chin under the muzzles is at its front
+var chin_len := 44.0
+var coil_z := COIL_Z
+var coils := COILS
+var coil_r := 18.0
+var trench_w := 12.0                       # the coil trench's half-width (the light lines run along its edges)
+var tower := TOWER
+var three_tier := true                     # the flagship's three-tier tower (a cruiser keeps the Meridian's own)
+
+
+func _init(warship) -> void:
+	super(warship)
+	hull_t = F_HULL
+	engines_t = F_ENGINES
+	hangar_z = [-170.0, 90.0]
+	hangar_size = Vector2(50, 110)
+	hangar_y = -4.0
+	window_z = [[-440.0, -250.0], [150.0, 330.0]]
+	domes_t = [[40.0, -105.0, 10.0], [-40.0, -105.0, 10.0], [40.0, 255.0, 9.0], [-40.0, 255.0, 9.0]]
+	greeble_n = 520
+	greeble_z = Vector2(-450, 430)
+	greeble_side = Vector2(-440, 120)
+	plate_row = 22.0                               # long, wide panels with thin seams
+	plate_len = Vector2(120, 260)
+	plate_gap = 0.28
+	plate_var = 0.05
+	plate_odd = 0.03
+	strip_z = Vector2(-400, 120)
+	strip_y = [-50.0, 32.0]
+	ext_gun = false
+
+
+## the centre of the muzzle in the bow face (sketch space)
+func muzzle_y() -> float:
+	return muzzle_cy
+
+
+func build_static(kit: MeshKit) -> void:
+	super.build_static(kit)
+	bow_muzzle(kit)
+	mac_muzzles(kit)
+	prow(kit)
+	spine_coils(kit)
+
+
+# ---------------------------------------------------------------- the bow: an armoured face with the muzzle in it
+## The bow cap is not a plain fan like the Meridian's: it is a ring round the muzzle opening.
+func _cap(kit: MeshKit, e: int) -> void:
+	if e == 0:
+		super._cap(kit, e)
+		return
+	kit.use("hull")
+	kit.kind = 2.0
+	kit.paint(150, 154, 162)
+	var j := _zs.size() - 1
+	var z: float = _zs[j]
+	var c := Vector2(0, muzzle_y())
+	var poly: Array = _sec[j]
+	var angles: Array = []                         # samples round the circle, plus the angle of every corner
+	for i in 64:
+		angles.append(TAU * i / 64.0)
+	for p: Vector2 in poly:
+		angles.append(fposmod(atan2(p.y - c.y, p.x - c.x), TAU))
+	angles.sort()
+	var n := Vector3(0, 0, 1)
+	for i in angles.size():
+		var a0: float = angles[i]
+		var a1: float = angles[(i + 1) % angles.size()] + (TAU if i == angles.size() - 1 else 0.0)
+		if a1 - a0 < 1e-4:
+			continue
+		var d0 := Vector2(cos(a0), sin(a0))
+		var d1 := Vector2(cos(a1), sin(a1))
+		var q0 := c + d0 * muzzle_r
+		var q1 := c + d1 * muzzle_r
+		var p0 := _ray_poly(c, d0, poly)
+		var p1 := _ray_poly(c, d1, poly)
+		kit.quad(Vector3(q0.x, q0.y, z), Vector3(q1.x, q1.y, z), Vector3(p1.x, p1.y, z), Vector3(p0.x, p0.y, z), n,
+			q0, q1, p1, p0)
+	kit.kind = 0.0
+
+
+## where a ray from c going along d leaves the cross-section polygon
+func _ray_poly(c: Vector2, d: Vector2, poly: Array) -> Vector2:
+	var best := 1e9
+	for i in poly.size():
+		var a: Vector2 = poly[i]
+		var b: Vector2 = poly[(i + 1) % poly.size()]
+		var e := b - a
+		var den := d.cross(e)
+		if absf(den) < 1e-9:
+			continue
+		var t := (a - c).cross(e) / den
+		var u := (a - c).cross(d) / den
+		if t > 0.0 and u >= -1e-4 and u <= 1.0001 and t < best:
+			best = t
+	return c + d * (best if best < 1e8 else muzzle_r)
+
+
+## the bore going back into the bow (it glows from the back while the gun charges), the heavy muzzle collar and the
+## armour blocks round it
+func bow_muzzle(kit: MeshKit) -> void:
+	var z := bow_z()
+	var cy := muzzle_y()
+	kit.push()
+	kit.translate(0, cy, z - bore_len)
+	kit.use("bore")
+	kit.tint = Color(1, 1, 1)
+	kit.cyl_in(muzzle_r, muzzle_r, bore_len, 48, 80)
+	kit.use("gunring")
+	kit.auto_seed = false
+	kit.seed = 0.0
+	kit.paint(120, 124, 132)
+	kit.disc(muzzle_r, 0.5, 48, 1)                # the breech: the first thing to glow
+	for k in 5:                                    # rings inside the bore, glowing one after the other
+		kit.seed = 0.55 + k * 0.08
+		kit.push()
+		kit.translate(0, 0, bore_len * (0.35 + k * 0.13))
+		kit.paint(70, 74, 82)
+		kit.ring(muzzle_r - 2.2, muzzle_r, 0, 48, 1)
+		kit.ring(muzzle_r - 2.2, muzzle_r, 0, 48, -1)
+		kit.pop()
+	kit.seed = 1.0                                 # the muzzle collar, set into the bow face
+	kit.push()
+	kit.translate(0, 0, bore_len - 2.0)
+	kit.paint(120, 126, 138)
+	kit.cyl(muzzle_r + 7.0, muzzle_r + 6.0, 6.0, 48, 80, false)
+	kit.ring(muzzle_r, muzzle_r + 6.0, 6.0, 48, 1)
+	kit.pop()
+	kit.auto_seed = true
+	kit.pop()
+	_light_ring(kit, Vector3(0, cy, z + 1.5), muzzle_r + 8.5, 1.0)
+
+
+# ---------------------------------------------------------------- the spine: the trench of accelerator coils
+func spine_coils(kit: MeshKit) -> void:
+	kit.use("gunring")
+	kit.auto_seed = false
+	for k in coils:
+		var z := lerpf(coil_z.x, coil_z.y, float(k) / (coils - 1))
+		var floor_y := hp(2, z) + hp(9, z)
+		kit.seed = 0.9 * k / coils                 # the gun shader lights them in this order: back to front
+		kit.push()
+		kit.translate(0, floor_y + 3.0, z - 4.0)
+		kit.paint(196, 202, 214)
+		kit.cyl(coil_r, coil_r, 8, 32, 60, false)
+		kit.ring(coil_r * 0.75, coil_r, 0, 32, -1)
+		kit.ring(coil_r * 0.75, coil_r, 8, 32, 1)
+		kit.pop()
+	kit.auto_seed = true
+	kit.use("hull")                                # the floor of the trench: two rails and cross ties
+	kit.kind = 2.0
+	kit.paint(120, 126, 138)
+	for s in [-1, 1]:
+		kit.push()
+		kit.translate(s * 7.0, hp(2, 0.0) + hp(9, 0.0) - 1.0, (coil_z.x + coil_z.y) * 0.5)
+		kit.box(3, 2, coil_z.y - coil_z.x + 30, 48, MeshKit.FC_ALL - MeshKit.FC_BOT)
+		kit.pop()
+	kit.kind = 0.0
+
+
+## the light lines of the Meridian, plus two along the edges of the trench
+func light_lines(kit: MeshKit) -> void:
+	super.light_lines(kit)
+	kit.use("strip")
+	kit.auto_seed = false
+	kit.kind = 1.0
+	for s in [-1, 1]:                              # in short pieces, so the lines follow the deck down to the bow
+		var x: float = s * (trench_w + 3.0)
+		var za: float = coil_z.x - 20.0
+		var zend: float = coil_z.y + 5.0
+		while za < zend:
+			var zb := minf(za + 30.0, zend)
+			var ya := hp(2, za) - 0.4
+			var yb := hp(2, zb) - 0.4
+			kit.quad(Vector3(x - 0.7, ya, za), Vector3(x + 0.7, ya, za), Vector3(x + 0.7, yb, zb), Vector3(x - 0.7, yb, zb),
+				Vector3(0, -1, 0), Vector2(za, 0), Vector2(za, 1), Vector2(zb, 1), Vector2(zb, 0))
+			za = zb
+	kit.auto_seed = true
+	kit.kind = 0.0
+
+
+# ---------------------------------------------------------------- the secondary MACs: muzzles in the corners of the bow
+## The barrels are inside the hull; what shows is a black, polished bore with a heavy collar, set into the bow face
+## on each side of the main gun, ringed with blue light.
+func mac_muzzles(kit: MeshKit) -> void:
+	var z := bow_z()
+	for s in [-1, 1]:
+		kit.push()
+		kit.translate(s * mac_x, muzzle_cy, z - 1.0)
+		kit.use("gun")
+		kit.paint(255, 255, 255)
+		kit.cyl(mac_r + 5.0, mac_r + 4.0, 7.0, 32, 60, false)
+		kit.ring(mac_r, mac_r + 4.0, 7.0, 32, 1)
+		kit.cyl_in(mac_r, mac_r, 7.0, 32, 60)
+		kit.push()
+		kit.translate(0, 0, 1.5)
+		kit.disc(mac_r, 0.0, 32, 1)                # the dark breech, a little way in
+		kit.pop()
+		kit.pop()
+		_light_ring(kit, Vector3(s * mac_x, muzzle_cy, z + 0.8), mac_r + 6.0, -1.0 * s)
+
+
+## a thin ring of light round a muzzle, on the bow face
+func _light_ring(kit: MeshKit, c: Vector3, r: float, dir: float) -> void:
+	kit.use("strip")
+	kit.auto_seed = false
+	kit.kind = dir
+	var n := 40
+	for i in n:
+		var a0 := TAU * i / n
+		var a1 := TAU * (i + 1) / n
+		var p0 := c + Vector3(cos(a0) * r, sin(a0) * r, 0)
+		var p1 := c + Vector3(cos(a1) * r, sin(a1) * r, 0)
+		var q0 := c + Vector3(cos(a0) * (r + 1.3), sin(a0) * (r + 1.3), 0)
+		var q1 := c + Vector3(cos(a1) * (r + 1.3), sin(a1) * (r + 1.3), 0)
+		var u0 := a0 * r
+		var u1 := a1 * r
+		kit.quad(p0, p1, q1, q0, Vector3(0, 0, 1), Vector2(u0, 0), Vector2(u1, 0), Vector2(u1, 1), Vector2(u0, 1))
+	kit.auto_seed = true
+	kit.kind = 0.0
+
+
+# ---------------------------------------------------------------- the prow: a pointed armour beak over the muzzles
+## A wedge that carries the deck on past the bow face to a point, and a shorter chin under the muzzles, so the guns
+## sit in a recess and the ship has a sharp nose from every side.
+func prow(kit: MeshKit) -> void:
+	var z0 := bow_z()
+	var tip := prow_tip
+	var dw := hp(1, z0)
+	var yt := hp(2, z0)
+	var w := hp(3, z0)
+	var y1 := hp(4, z0)
+	var yb := muzzle_cy - muzzle_r - 12.0          # the flat underside, just above the main gun's collar
+	var xb := dw + (w - dw) * (yb - yt) / (y1 - yt)
+	var tt := prow_top                             # the tip: top corner, and the bottom corner below it
+	var tb := Vector2(tt.x + (xb - dw) * (yb - tt.y) / (yb - yt), yb)
+	kit.use("hull")
+	kit.kind = 0.0
+	kit.auto_seed = false
+	kit.seed = 0.431
+	kit.paint(196, 200, 210)
+	_face(kit, [Vector3(-dw, yt, z0), Vector3(dw, yt, z0), Vector3(tt.x, tt.y, tip), Vector3(-tt.x, tt.y, tip)], Vector3(0, -1, 0.3))
+	kit.paint(168, 172, 182)
+	_face(kit, [Vector3(dw, yt, z0), Vector3(xb, yb, z0), Vector3(tb.x, tb.y, tip), Vector3(tt.x, tt.y, tip)], Vector3(1, -0.2, 0.3))
+	_face(kit, [Vector3(-dw, yt, z0), Vector3(-tt.x, tt.y, tip), Vector3(-tb.x, tb.y, tip), Vector3(-xb, yb, z0)], Vector3(-1, -0.2, 0.3))
+	kit.paint(120, 124, 134)
+	_face(kit, [Vector3(-xb, yb, z0), Vector3(-tb.x, tb.y, tip), Vector3(tb.x, tb.y, tip), Vector3(xb, yb, z0)], Vector3(0, 1, 0))
+	kit.paint(150, 154, 164)
+	_face(kit, [Vector3(-tt.x, tt.y, tip), Vector3(tt.x, tt.y, tip), Vector3(tb.x, tb.y, tip), Vector3(-tb.x, tb.y, tip)], Vector3(0, 0, 1))
+	# the chin under the muzzles
+	var y2 := hp(5, z0)
+	var kw := hp(6, z0)
+	var yk := hp(7, z0)
+	var ct := muzzle_cy + muzzle_r + 11.0
+	var xc := w + (kw - w) * (ct - y2) / (yk - y2)
+	var ctip := z0 + chin_len
+	var c_t := Vector2(chin_top_x, ct + 2.0)
+	var c_b := Vector2(c_t.x - (xc - kw) * (yk - 4.0 - c_t.y) / (yk - ct), yk - 4.0)
+	kit.seed = 0.733
+	kit.paint(120, 124, 134)
+	_face(kit, [Vector3(-xc, ct, z0), Vector3(-c_t.x, c_t.y, ctip), Vector3(c_t.x, c_t.y, ctip), Vector3(xc, ct, z0)], Vector3(0, -1, 0.2))
+	kit.paint(160, 164, 174)
+	_face(kit, [Vector3(xc, ct, z0), Vector3(c_t.x, c_t.y, ctip), Vector3(c_b.x, c_b.y, ctip), Vector3(kw, yk, z0)], Vector3(1, 0.3, 0.3))
+	_face(kit, [Vector3(-xc, ct, z0), Vector3(-kw, yk, z0), Vector3(-c_b.x, c_b.y, ctip), Vector3(-c_t.x, c_t.y, ctip)], Vector3(-1, 0.3, 0.3))
+	_face(kit, [Vector3(-kw, yk, z0), Vector3(kw, yk, z0), Vector3(c_b.x, c_b.y, ctip), Vector3(-c_b.x, c_b.y, ctip)], Vector3(0, 1, 0.3))
+	_face(kit, [Vector3(-c_t.x, c_t.y, ctip), Vector3(-c_b.x, c_b.y, ctip), Vector3(c_b.x, c_b.y, ctip), Vector3(c_t.x, c_t.y, ctip)], Vector3(0, 0, 1))
+	kit.auto_seed = true
+	# light lines along the top edges of the prow
+	kit.use("strip")
+	kit.auto_seed = false
+	kit.kind = 1.0
+	for s in [-1, 1]:
+		var a := Vector3(s * (dw - 1.0), yt - 0.4, z0)
+		var b := Vector3(s * (tt.x + 0.4), tt.y - 0.4, tip - 2.0)
+		var side := Vector3(0.7, 0, 0)
+		kit.quad(a - side, a + side, b + side, b - side, Vector3(0, -1, 0.3), Vector2(z0, 0), Vector2(z0, 1), Vector2(tip, 1), Vector2(tip, 0))
+	kit.auto_seed = true
+	kit.kind = 0.0
+
+
+## one flat face (3 or 4 corners) whose outside is roughly along `out`; UV in units across the face
+func _face(kit: MeshKit, p: Array, out: Vector3) -> void:
+	var n: Vector3 = (p[1] - p[0]).cross(p[2] - p[0]).normalized()
+	if n.dot(out) < 0.0:
+		n = -n
+	var ax: Vector3 = (p[1] - p[0]).normalized()
+	var ay := n.cross(ax)
+	var uv: Array = []
+	for q: Vector3 in p:
+		uv.append(Vector2((q - p[0]).dot(ax), (q - p[0]).dot(ay)))
+	if p.size() == 3:
+		kit.tri(p[0], p[1], p[2], n, n, n, uv[0], uv[1], uv[2])
+	else:
+		kit.quad(p[0], p[1], p[2], p[3], n, uv[0], uv[1], uv[2], uv[3])
+
+
+# ---------------------------------------------------------------- the command tower: three tiers
+func command_tower(kit: MeshKit) -> void:
+	if not three_tier:
+		super.command_tower(kit)
+		return
+	var bx: float = tower[0]
+	var z0: float = tower[1]
+	var z1: float = tower[2]
+	kit.use("hull")
+	kit.kind = 2.0
+	kit.paint(200, 205, 216)
+	kit.frustum(bx, z0, z1, -84, bx - 12, z0 + 10, z1 - 10, -150, 512)
+	kit.paint(190, 195, 206)
+	kit.frustum(bx - 14, z0 + 12, z1 - 12, -149, bx - 24, z0 + 20, z1 - 20, -185, 512)
+	kit.paint(182, 187, 198)
+	kit.frustum(bx - 28, z0 + 22, z1 - 22, -184, bx - 34, z0 + 26, z1 - 28, -204, 512)
+	for s in [-1, 1]:                              # sensor blisters on the sides of the middle tier
+		kit.push()
+		kit.translate(s * (bx - 18), -168, (z0 + z1) * 0.5 - 20)
+		kit.rotate_y(PI / 2 * s)
+		kit.paint(220, 224, 232)
+		kit.cyl(9, 7, 8, 18, 24)
+		kit.pop()
+	kit.kind = 0.0
+	kit.use("window")
+	kit.tint = Color(1, 1, 1)
+	_frustum_band(kit, bx - 28, z0 + 22, z1 - 22, -184, bx - 34, z0 + 26, z1 - 28, -204, 0.18, 0.82)
+	_frustum_band(kit, bx - 14, z0 + 12, z1 - 12, -149, bx - 24, z0 + 20, z1 - 20, -185, 0.45, 0.7)
+	_frustum_band(kit, bx, z0, z1, -84, bx - 12, z0 + 10, z1 - 10, -150, 0.62, 0.76)
+	kit.use("hull")
+	kit.kind = 3.0
+	kit.paint(170, 176, 188)
+	kit.push()                                    # two tall masts and a sensor dish
+	kit.translate(-16, -204, -404)
+	kit.rotate_x(PI / 2)
+	kit.cyl(3.0, 1.0, 90, 8, 20)
+	kit.pop()
+	kit.push()
+	kit.translate(14, -204, -384)
+	kit.rotate_x(PI / 2)
+	kit.cyl(2.4, 0.9, 60, 8, 20)
+	kit.pop()
+	kit.push()
+	kit.translate(12, -213, -416)
+	kit.rotate_x(-PI / 2 + 0.5)
+	kit.cyl(2.8, 16, 8, 18, 24)
+	kit.pop()
+	kit.kind = 0.0
+
+
+## the flagship has no gun lying on its deck: its main gun is part of the hull mesh, so the moving "gun" is empty
+func build_main_gun(_kit: MeshKit) -> void:
+	pass
+
+
+## the secondary MACs are inside the hull (their muzzles are part of the hull mesh): nothing moves
+func build_rail(_kit: MeshKit) -> void:
+	pass
