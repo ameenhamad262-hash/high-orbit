@@ -18,8 +18,8 @@ const WHITE := 5
 const CONTROLS := [
 	["FLYING", [["W  /  S", "more / less thrust (S backs off)"], ["A  /  D", "turn left / right"], ["R  /  F", "climb / dive"],
 		["MOUSE", "look round the ship"], ["WHEEL", "zoom"], ["C", "cinematic cameras"]]],
-	["WEAPONS", [["CLICK  /  M", "missile salvo"], ["SPACE", "main gun (charges, then fires ahead)"], ["V", "bow MACs (fire ahead)"],
-		["HOLD  B", "broadside batteries"], ["HOLD  G", "point-defence guns"], ["P", "pod barrage"], ["N", "warhead"],
+	["WEAPONS", [["CLICK  /  M", "missile salvo"], ["SPACE", "main gun (charges, then fires ahead)"], ["V", "bow guns (Meridian)  /  all lasers on target (Dawnbreaker)"],
+		["HOLD  B", "every broadside on your target (they fire on their own)"], ["HOLD  G", "point-defence guns on your target"], ["P", "pod barrage"], ["N", "warhead"],
 		["T", "next target"]]],
 	["GAME", [["ESC", "pause menu"], ["U", "call the support fleet (when it can jump)"], ["Q", "graphics quality"], ["K", "sound on / off"],
 		["+  /  -", "display bigger / smaller"], ["F1", "hide the display"]]],

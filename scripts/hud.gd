@@ -363,11 +363,15 @@ func _weapon_block(xr: float, yb: float) -> void:
 	htext(gun, Vector2(xr, y + 62), GREEN if war.cannon_state == 0 else AMBER, 230, 11, R)
 	var pd := ("POINT DEFENCE  FIRING" if c.gun_in_range else "POINT DEFENCE  FIRING (OUT OF RANGE)") if c.guns_hot else "POINT DEFENCE  ARMED  (G)"
 	htext(pd, Vector2(xr, y + 76), AMBER if c.guns_hot else GREY, 220, 11, R)
-	var rl: String = ("%s  RECHARGING %d%%" % [war.rail_name, roundi(100.0 - 100.0 * c.rail_reload / c.RAIL_COOLDOWN)]) if c.rail_reload > 0 else war.rail_name + "  READY  (V)"
-	htext(rl, Vector2(xr, y + 90), AMBER if c.rail_reload > 0 else GREEN, 220, 11, R)
+	if c._ahead_count(war) == 0:                  # the flagship: laser turrets instead of bow guns
+		var lz := ("LASERS  ALL ON YOUR TARGET" if c.laser_focus_t > 0 else "LASERS  AUTO  (V: ALL ON TARGET)") + ("  /  %d FIRING" % c.lasers_on if c.lasers_on > 0 else "")
+		htext(lz, Vector2(xr, y + 90), AMBER if c.lasers_on > 0 else GREEN, 220, 11, R)
+	else:
+		var rl: String = ("%s  RECHARGING %d%%" % [war.rail_name, roundi(100.0 - 100.0 * c.rail_reload / c.RAIL_COOLDOWN)]) if c.rail_reload > 0 else war.rail_name + "  READY  (V)"
+		htext(rl, Vector2(xr, y + 90), AMBER if c.rail_reload > 0 else GREEN, 220, 11, R)
 	var b_on: bool = c.broadside_hot or c.broadside_t > 0
-	var bs := (("BROADSIDES  FIRING (%d GUNS)" % c.broadside_locked) if c.broadside_locked > 0 else "BROADSIDES  NO TARGET IN RANGE") if b_on else "BROADSIDES  ARMED  (HOLD B)"
-	htext(bs, Vector2(xr, y + 104), AMBER if b_on else GREY, 220, 11, R)
+	var bs := ("BROADSIDES  ALL ON YOUR TARGET" if b_on else "BROADSIDES  AUTO") + (("  /  %d GUNS FIRING" % c.broadside_locked) if c.broadside_locked > 0 else "  /  NOTHING IN RANGE")
+	htext(bs, Vector2(xr, y + 104), AMBER if c.broadside_locked > 0 else GREY, 220, 11, R)
 	var pb := ("POD BARRAGE  RELOADING %d%%" % roundi(100.0 - 100.0 * c.pod_reload / c.POD_COOLDOWN)) if c.pod_reload > 0 else "POD BARRAGE  READY  (P)"
 	htext(pb, Vector2(xr, y + 118), AMBER if c.pod_reload > 0 else GREEN, 220, 11, R)
 	var wh := ("WARHEAD  ARMING %d%%" % roundi(100.0 - 100.0 * c.nuke_reload / c.NUKE_COOLDOWN)) if c.nuke_reload > 0 else "WARHEAD  READY  (N)"

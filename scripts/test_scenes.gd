@@ -119,6 +119,26 @@ func run(main, scene: String) -> void:
 				if G.war.shield_flash > 0.9:
 					break
 			steps(2)
+		"refit":                                  # the flagship's guns working on their own (no keys held)
+			m.start_jump()
+			steps(700)
+			m.call_support()
+			steps(G.support.HANDOVER + 40)
+			var shots := 0
+			for i in int(m._test.get("n", "1800")):
+				var before: int = c.rails.size()
+				m.step()
+				shots += maxi(0, c.rails.size() - before)
+				if i == 900:
+					c.fire_rails()                    # V: every laser on the target
+				if i % 150 == 0:
+					var ep: Vector3 = f.target_pos(f.current_target()) if f.current_target() != -2 else Vector3.ZERO
+					print("t ", i, " guns on ", c.broadside_locked, " ships ", c.broadside_targets, " lasers ", c.lasers_on,
+						" focus ", c.laser_focus_t, " shots ", shots, " bolts ", c.bolts.size(), " beams ", c.beams.size(),
+						" dist km ", snappedf(G.war.position.distance_to(ep) * 0.005, 0.1), " carrier ", f.enemy_alive,
+						" escorts ", f.escorts.filter(func(e): return e.alive).size(), " war ", G.war.ship_class, " hull ", snappedf(G.war.hull, 0.1))
+			if m._test.get("quit", "") == "1":
+				m.get_tree().quit()
 		"probe":                                  # prints the state of the battle now and then (to find problems)
 			m.start_jump()
 			for i in int(m._test.get("n", "3000")):

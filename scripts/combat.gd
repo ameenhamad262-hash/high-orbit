@@ -13,10 +13,16 @@ extends Node
 const RAIL_COOLDOWN := 100
 const POD_COOLDOWN := 420
 const NUKE_COOLDOWN := 600
-const GUN_RANGE := 3000.0                   # how close a ship must be for the point-defence guns to hurt it
+const GUN_RANGE := 1000.0                   # how close a ship must be for the point-defence guns to hurt it
 const GUN_DAMAGE := 0.03
 
-var broadside_range := 4800.0               # 24 km
+var broadside_range := 40000.0              # 200 km
+const LASER_RANGE := 3000.0                 # 15 km: the flagship's laser turrets
+const LASER_FOCUS := 360                    # V on the flagship: every laser on your target for 6 s
+var laser_focus_t := 0
+var lasers_on := 0
+var beams: Array = []                       # laser beams being drawn: [from, to, frames left]
+var broadside_targets := 0                  # how many different ships the broadsides are firing on
 var missiles: Array = []
 var slugs: Array = []
 var rails: Array = []
@@ -74,12 +80,12 @@ class Missile:
 				tgt = f.current_target()
 			var want: Vector3 = (f.target_pos(tgt) - p) if tgt != -2 else fwd
 			v = v.lerp(want.normalized(), 0.09 if small else 0.07).normalized()
-			speed = minf(speed + (2.8 if small else 2.4), 64.0 if small else 58.0)
+			speed = minf(speed + (2.8 if small else 2.4), 64.0 if small else 120.0)
 		p += v * speed
 		if G.fleet.hits_enemy(p):
 			alive = false
 			G.combat.missile_hit(p, dmg)
-		if age > (440 if tgt != -2 else 160):
+		if age > ((440 if small else 700) if tgt != -2 else 160):
 			alive = false
 
 	func draw(fx) -> void:
@@ -131,7 +137,7 @@ class Slug:
 				alive = false
 				G.combat.cannon_hit(p, power, big)
 				return
-		if age > 200:
+		if age > (480 if big else 320):          # 600 km for the flagship's main gun, 350 km for the Meridian's
 			alive = false
 
 	func draw(fx) -> void:
@@ -177,7 +183,7 @@ class RailShot:
 				alive = false
 				G.combat.rail_hit(p, power, kind == 2)
 				return
-		if age > 170:
+		if age > [300, 280, 300][kind]:          # bow rails 285 km, broadsides 210 km, secondary MACs 360 km
 			alive = false
 
 	func draw(fx) -> void:
@@ -231,12 +237,12 @@ class Warhead:
 				tgt = f.current_target()
 			var want: Vector3 = (f.target_pos(tgt) - p) if tgt != -2 else fwd
 			v = v.lerp(want.normalized(), 0.035).normalized()
-			speed = minf(speed + 0.8, 46.0)
+			speed = minf(speed + 0.8, 110.0)
 		p += v * speed
 		if f.hits_enemy(p):
 			alive = false
 			G.combat.nuke_hit(p, power)
-		if alive and age > (700 if tgt != -2 else 220):
+		if alive and age > (950 if tgt != -2 else 220):
 			alive = false
 			G.fx.blast(p, 260, 50, Color8(255, 230, 190))
 			G.sfx.play_at("boom_m", p)
@@ -291,7 +297,7 @@ class Bolt:
 					G.fx.blast(p, 90, 24, Color8(255, 235, 170))
 					G.sfx.play_at("boom_s", p, -6.0, 1.3)
 					break
-		if age > 520:
+		if age > (1650 if heavy else 800):         # heavy plasma 280 km, light 160 km
 			alive = false
 
 	func draw(fx) -> void:
@@ -352,13 +358,24 @@ func step() -> void:
 		var want_fire: bool = gt != -2 and (broadside_hot or broadside_t > 0 or (main.fire_t >= 70 and main.fire_t <= 118))
 		var rng: float = (14000.0 if main.scripted_kill or main.show_on else broadside_range) + (fleet.target_len(gt) * 0.4 if gt != -2 else 0.0)
 		broadside_locked = 0
-		for b in war.batteries:
-			b.update(tl, rng / war.ks)
-			if b.kind == 1 and b.locked:
-				broadside_locked += 1
-			if b.kind == 1 and want_fire and b.locked and b.cool <= 0:
-				_fire_at(b, tp, war)
+		if main.scripted_kill or main.show_on:          # the show: every gun at the one target, as filmed
+			for b in war.batteries:
+				b.update(tl, rng / war.ks)
+				if b.kind == 1 and b.locked:
+					broadside_locked += 1
+				if b.kind == 1 and want_fire and b.locked and b.cool <= 0:
+					_fire_at(b, tp, war)
+		else:
+			_broadsides(war, gt, broadside_hot or broadside_t > 0)
+			for b in war.batteries:
+				if b.kind == 0:
+					b.update(tl, rng / war.ks)
+			_lasers(war, gt)
 		_point_defence(gt)
+	for i in range(beams.size() - 1, -1, -1):
+		beams[i][2] -= 1
+		if beams[i][2] <= 0:
+			beams.remove_at(i)
 	for list in [missiles, slugs, rails, warheads, bolts]:
 		for i in range(list.size() - 1, -1, -1):
 			var o = list[i]
@@ -370,6 +387,99 @@ func step() -> void:
 		fleet.kill_pending = false
 		if fleet.enemy_alive:
 			fleet.destroy_enemy()
+
+
+## The broadsides fire on their own. Each picks a target in its arc and in range - yours if it can reach it, otherwise
+## the nearest - so the guns down one side can be on different ships. Holding B puts every gun on your target.
+func _broadsides(war, gt: int, all_on_yours: bool) -> void:
+	var fleet = G.fleet
+	var tg: Array = []
+	for i in range(-1, fleet.escorts.size()):
+		if fleet.target_ok(i):
+			tg.append([i, fleet.target_pos(i), fleet.target_len(i)])
+	var picked := {}
+	for b in war.batteries:
+		if b.kind != 1:
+			continue
+		var mp: Vector3 = war.lw(b.pivot())
+		var nw: Vector3 = (war.lw(b.pivot() + b.n * 10.0) - mp).normalized()
+		var pick = null
+		var best := 1e12
+		for t in tg:
+			var d: Vector3 = t[1] - mp
+			var dist: float = d.length() - t[2] * 0.4
+			if dist > broadside_range or d.normalized().dot(nw) < -0.05:
+				continue
+			if all_on_yours and t[0] != gt:
+				continue
+			var score: float = dist * (0.5 if t[0] == gt else 1.0)
+			if score < best:
+				best = score
+				pick = t
+		if pick == null:
+			b.update(null, 0.0)
+			continue
+		b.update(war.wl(pick[1]), (broadside_range + pick[2] * 0.4) / war.ks)
+		if b.locked:
+			broadside_locked += 1
+			picked[pick[0]] = true
+			if b.cool <= 0:
+				_fire_at(b, pick[1], war)
+				if not all_on_yours:
+					b.cool = 64                   # on their own they pace themselves; held B is the full rate
+	broadside_targets = picked.size()
+
+
+## The flagship's four laser turrets work on their own: they burn down the nearest plasma bolt in reach, or hit your
+## target when it comes within 15 km. V puts every laser on your target for a while.
+func _lasers(war, gt: int) -> void:
+	lasers_on = 0
+	if laser_focus_t > 0:
+		laser_focus_t -= 1
+	var fleet = G.fleet
+	var tp = fleet.target_pos(gt) if gt != -2 else null
+	var near: bool = tp != null and tp.distance_to(war.position) - fleet.target_len(gt) * 0.45 - war.length_km * 100.0 < LASER_RANGE
+	for b in war.batteries:
+		if b.kind != 2:
+			continue
+		var mz: Vector3 = war.lw(b.pivot())
+		var bolt = null
+		if laser_focus_t <= 0 or not near:
+			var bd := LASER_RANGE
+			for o in bolts:
+				if o.alive:
+					var d: float = o.p.distance_to(mz)
+					if d < bd:
+						bd = d
+						bolt = o
+		var at = null
+		if bolt != null:
+			at = bolt.p
+		elif near:
+			at = tp + (mz - tp).normalized() * fleet.target_len(gt) * 0.3
+		b.update(war.wl(at) if at != null else null, 1e9)
+		if at == null or not b.locked:
+			continue
+		lasers_on += 1
+		if b.cool > 0:
+			continue
+		b.cool = 14 if bolt != null else 6
+		b.side = -b.side
+		b.flash = 1.0
+		b.heat = minf(1.0, b.heat + 0.3)
+		beams.append([war.lw(b.muzzle()), at, 5])
+		if bolt != null:
+			bolt.alive = false
+			G.fx.blast(bolt.p, 90, 18, Color8(230, 200, 255))
+		else:
+			var dmg: float = 0.6 * war.firepower
+			if gt == -1:
+				fleet.hurt_enemy(dmg, dmg * 0.5)
+			else:
+				fleet.escort_damage(gt, dmg, dmg * 0.5)
+			fleet.flash_shield(gt, at, 0.25)
+		if randi() % 3 == 0:
+			G.sfx.play_at("pd", at, -4.0, 1.6)
 
 
 ## the point-defence guns: shoot the nearest plasma bolt; with G held they shoot the target (or straight ahead)
@@ -472,6 +582,11 @@ func launch_pods() -> void:                      # P: every pod opens and fires 
 
 func fire_rails() -> void:                       # V
 	if not _armed():
+		return
+	if _ahead_count(G.war) == 0:                  # the flagship: V puts every laser on your target
+		laser_focus_t = LASER_FOCUS
+		G.main.say("Lasers: all on your target" + ("" if G.fleet.current_target() != -2 else " - select one with T"))
+		G.main.action("rails")
 		return
 	if rail_reload > 0:
 		G.main.say(G.war.rail_name.capitalize() + " are recharging")
@@ -685,6 +800,11 @@ func nuke_hit(at: Vector3, power: float) -> void:
 
 # ================================================================= drawing and resetting
 func draw(fx) -> void:
+	for bm in beams:
+		var k: float = bm[2] / 5.0
+		fx.ribbon(bm[0], bm[1], 26.0, Color8(150, 120, 255), 150 * k, 2.5)
+		fx.ribbon(bm[0], bm[1], 7.0, Color8(255, 235, 255), 255 * k, 4.0)
+		fx.spr(bm[1], 60, Color8(220, 200, 255), 230 * k, 3.0)
 	for list in [missiles, slugs, rails, warheads, bolts]:
 		for o in list:
 			o.draw(fx)
@@ -698,6 +818,8 @@ func carrier_died() -> void:                     # the carrier's plasma dies wit
 
 
 func reset() -> void:
+	beams.clear()
+	laser_focus_t = 0
 	missiles.clear()
 	slugs.clear()
 	rails.clear()
