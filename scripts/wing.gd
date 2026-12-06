@@ -843,7 +843,7 @@ func draw(fx) -> void:
 		var e: Vector3 = c.p - c.b.z * T[c.type]["eng"]
 		var k := 1.0 + (1.2 if c.speed > T[c.type]["sp"] * 1.05 else 0.0) + (3.0 if c.cruising else 0.0)
 		var col := Color8(120, 190, 255) if c.side == 0 else Color8(90, 255, 210)
-		fx.spr(e, (1.6 + k) * maxf(1.0, d / 900.0), col, 220, 2.2)
+		fx.spr(e, (0.9 + k * 0.5) * clampf(d / 900.0, 0.35, 60.0), col, 220, 2.2)   # (bigger far away, so they still show)
 		if c.cruising:
 			fx.ribbon(e, e - c.v * 2.0, 1.2, col, 120, 1.5)
 		if c.shield > 0.0 and c.hit_t < 12:

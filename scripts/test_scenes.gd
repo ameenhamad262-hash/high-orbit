@@ -166,7 +166,7 @@ func run(main, scene: String) -> void:
 		"pilottest":                              # FLY A FIGHTER: the hangar, the catapult, then flying at a Shard
 			m.start_pilot()
 			var pl = G.pilot
-			steps(int(m._test.get("wait", "450")))
+			steps(int(m._test.get("pre", "450")))
 			print("stage ", pl.stage, " craft ", pl.craft.state, " flag present ", G.flag.present)
 			if m._test.has("view"):
 				pl.view = int(m._test["view"])

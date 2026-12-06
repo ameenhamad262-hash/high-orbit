@@ -100,6 +100,7 @@ var _scouts_due := -1
 
 # ================================================================= starting and ending
 func start(i: int) -> void:
+	G.wing.aliens_launch = i > 0                  # no alien fighters in the training mission
 	level = i
 	running = true
 	t = 0

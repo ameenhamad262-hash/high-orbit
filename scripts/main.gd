@@ -276,6 +276,7 @@ func start_free() -> void:
 	mode = "free"
 	mode_t = 0
 	paused = false
+	G.wing.aliens_launch = true
 	G.menu.close()
 	say("Free play: J calls the alien fleet, U the support fleet, ESC for the menu")
 
@@ -367,7 +368,8 @@ func give_command(s) -> void:
 		G.cam.director = false
 		G.cam.shot = 0
 		G.cam.mouse_used = false
-	say(s.ship_name + ": you have command. W A S D to fly, SPACE main gun, V secondary MACs")
+	if not G.pilot.active:
+		say(s.ship_name + ": you have command. W A S D to fly, SPACE main gun, V lasers, L fighters")
 
 
 func reset_all() -> void:
@@ -607,6 +609,9 @@ func _parse_test_args() -> void:
 	get_tree().physics_interpolation = false
 	var test := preload("res://scripts/test_scenes.gd").new()
 	test.run(self, _test.get("scene", "free"))
+	if _test.get("quit", "") == "1":               # headless checks: stop when the scene has run
+		get_tree().quit()
+		return
 	if _test.has("cam") or _test.has("lcam"):      # cam = world space, lcam = the warship's own space
 		var v: PackedStringArray = str(_test.get("cam", _test.get("lcam", ""))).split(",")
 		var e := Vector3(float(v[0]), float(v[1]), float(v[2]))
