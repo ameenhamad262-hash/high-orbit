@@ -94,15 +94,13 @@ func fighter_mats() -> Dictionary:
 		"decal": decal_mat()}
 
 
-static var _decal_tex: ImageTexture = null
+static var _decal_tex: Texture2D = null
 
 
 ## the squadron markings: the decal sheet, cut out where it is transparent
 static func decal_mat() -> StandardMaterial3D:
 	if _decal_tex == null:
-		var img := Image.load_from_file("res://assets/decals.png")
-		img.generate_mipmaps()
-		_decal_tex = ImageTexture.create_from_image(img)
+		_decal_tex = load("res://assets/decals.png")      # (imported with mipmaps: assets/decals.png.import)
 	var m := StandardMaterial3D.new()
 	m.albedo_texture = _decal_tex
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
