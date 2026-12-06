@@ -19,6 +19,8 @@ var sfx         # sfx.gd: sound effects
 var mission     # mission.gd: the campaign's missions (objectives, waves, the training steps)
 var menu        # menu.gd: the title screen, pause menu and result screen
 var profile     # profile.gd: saved progress and settings
+var updater     # updater.gd: finds and installs new versions in place
+@onready var patch = get_node("/root/Patch")   # patch_loader.gd: the update in use, the running version
 var tick := 0   # game frames since the start (60 per second)
 
 

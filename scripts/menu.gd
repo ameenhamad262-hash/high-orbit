@@ -14,7 +14,6 @@ const RED := 2
 const GREEN := 3
 const GREY := 4
 const WHITE := 5
-const VERSION := "1.0"
 
 const CONTROLS := [
 	["FLYING", [["W  /  S", "more / less thrust (S backs off)"], ["A  /  D", "turn left / right"], ["R  /  F", "climb / dive"],
@@ -40,6 +39,7 @@ var ui := 1.0
 var vs := Vector2(1600, 900)
 var open_t := 0
 var _confirm_reset := false
+var _up_state := ""
 
 
 func _ready() -> void:
@@ -56,6 +56,11 @@ func _process(_d: float) -> void:
 	if visible:
 		open_t += 1
 		queue_redraw()
+		if screen == "main" and G.updater.state != _up_state:     # the update offer changed: redo the list
+			_up_state = G.updater.state
+			var keep := sel
+			_build()
+			sel = clampi(keep, 0, items.size() - 1)
 
 
 # ================================================================= opening screens
@@ -73,6 +78,8 @@ func open(s: String) -> void:
 
 func open_main() -> void:
 	open("main")
+	G.patch.started_ok()
+	G.updater.check()
 
 
 func open_pause() -> void:
@@ -104,6 +111,16 @@ func _build() -> void:
 			items.append(["free", "FREE PLAY", "The open battle: call the alien fleet and the support fleet when you like", true])
 			items.append(["controls", "CONTROLS", "Every key in the game", true])
 			items.append(["settings", "SETTINGS", "Graphics, display size, sound", true])
+			var up = G.updater
+			match up.state:
+				"available":
+					items.append(["update", "UPDATE TO %s" % up.latest, "Download and install version %s in place. Your progress is kept." % up.latest, true])
+				"downloading":
+					items.append(["update", "DOWNLOADING %s" % up.latest, "The game restarts into the new version when it is done", true])
+				"ready":
+					items.append(["update", "RESTART INTO %s" % up.latest, "The update is downloaded and checked", true])
+				"manual":
+					items.append(["update", "VERSION %s IS OUT" % up.latest, "This one needs the new installer: opens its download page", true])
 			items.append(["quit", "QUIT", "Back to the desktop", true])
 		"missions":
 			for i in G.mission.LEVELS.size():
@@ -118,6 +135,7 @@ func _build() -> void:
 			items.append(["volume", "VOLUME", "", true])
 			items.append(["fullscreen", "FULLSCREEN", "", true])
 			items.append(["shake", "CAMERA SHAKE", "", true])
+			items.append(["updates", "CHECK FOR UPDATES", "", true])
 			if back_to == "main":
 				items.append(["reset", "RESET CAMPAIGN", "Lock every mission again", true])
 			items.append(["back", "BACK", "", true])
@@ -303,7 +321,16 @@ func _activate(i: int) -> void:
 				G.main.say("Campaign reset")
 			else:
 				_confirm_reset = true
-		"quality", "hud", "volume", "fullscreen", "shake":
+		"update":
+			match G.updater.state:
+				"available":
+					G.updater.download()
+				"ready":
+					G.updater.restart()
+				"manual":
+					G.updater.open_page()
+			_build()
+		"quality", "hud", "volume", "fullscreen", "shake", "updates":
 			_change(1)
 		_:
 			if id.begins_with("m"):
@@ -333,6 +360,8 @@ func _change(d: int) -> void:
 			p.fullscreen = not p.fullscreen
 		"shake":
 			p.shake = not p.shake
+		"updates":
+			p.check_updates = not p.check_updates
 		_:
 			return
 	p.apply()
@@ -352,6 +381,8 @@ func _value(id: String) -> String:
 			return "ON" if p.fullscreen else "OFF"
 		"shake":
 			return "ON" if p.shake else "OFF"
+		"updates":
+			return "ON" if p.check_updates else "OFF"
 	return ""
 
 
@@ -498,7 +529,19 @@ func _draw_main(a: float) -> void:
 		won += 1 if p.done[i] else 0
 		stars += 1 if p.bonus[i] else 0
 	text("CAMPAIGN  %d / 5    BONUS  %d / 5" % [won, stars], Vector2(x, vs.y - 58), GREY, 0.6 * a, 12)
-	text("VERSION %s   /   EVERY SHIP, PLANET, TEXTURE AND SOUND IS MADE IN CODE   /   GODOT 4.7" % VERSION, Vector2(x, vs.y - 34), GREY, 0.45 * a, 11)
+	var up = G.updater
+	var note := ""
+	match up.state:
+		"checking":
+			note = "   /   LOOKING FOR UPDATES"
+		"downloading":
+			note = "   /   DOWNLOADING %s  %d%%" % [up.latest, roundi(up.progress() * 100)]
+		"failed":
+			if up.url != "":                  # (a failed check when offline is not worth a line; a failed download is)
+				note = "   /   UPDATE: " + up.error.to_upper()
+	if G.patch.skipped != "":
+		note += "   /   UPDATE %s DID NOT START, SET ASIDE" % G.patch.skipped
+	text("VERSION %s%s   /   EVERY SHIP, PLANET, TEXTURE AND SOUND IS MADE IN CODE   /   GODOT 4.7" % [G.patch.version(), note], Vector2(x, vs.y - 34), GREY, 0.45 * a, 11)
 	_footer(a, "UP / DOWN  move      ENTER  choose")
 
 

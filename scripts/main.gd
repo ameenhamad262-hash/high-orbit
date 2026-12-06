@@ -114,6 +114,8 @@ func _ready() -> void:
 	var menu_layer := CanvasLayer.new()
 	menu_layer.layer = 5
 	add_child(menu_layer)
+	G.updater = preload("res://scripts/updater.gd").new()
+	add_child(G.updater)
 	G.menu = Menu.new()
 	menu_layer.add_child(G.menu)
 	G.menu.visible = false

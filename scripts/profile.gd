@@ -16,6 +16,7 @@ var hud_mul := 1.0
 var volume := 0.8                       # 0..1
 var fullscreen := false
 var shake := true                       # the camera shakes when the ship is hit
+var check_updates := true               # ask GitHub for a newer version on the title screen
 
 
 func _init() -> void:
@@ -39,6 +40,7 @@ func load_file() -> void:
 	volume = clampf(float(cf.get_value("settings", "volume", 0.8)), 0.0, 1.0)
 	fullscreen = bool(cf.get_value("settings", "fullscreen", false))
 	shake = bool(cf.get_value("settings", "shake", true))
+	check_updates = bool(cf.get_value("settings", "check_updates", true))
 
 
 func save_file() -> void:
@@ -53,6 +55,7 @@ func save_file() -> void:
 	cf.set_value("settings", "volume", volume)
 	cf.set_value("settings", "fullscreen", fullscreen)
 	cf.set_value("settings", "shake", shake)
+	cf.set_value("settings", "check_updates", check_updates)
 	cf.save(PATH)
 
 
