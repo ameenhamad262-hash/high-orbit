@@ -17,7 +17,9 @@ const D_HULL := [
 	[210.0, 18.0, -30.0, 28.0, -16.0, 14.0, 9.0, 26.0, 0.0, 0.0],
 	[270.0, 4.0, -14.0, 6.0, -8.0, 6.0, 2.0, 10.0, 0.0, 0.0],
 ]
-const D_ENGINES := [[-24.0, -4.0, 14.0, 18.0, 40.0], [24.0, -4.0, 14.0, 18.0, 40.0]]
+# the fastest ships of the line: two big main engines and two boosters under them
+const D_ENGINES := [[-23.0, -8.0, 15.0, 20.0, 46.0], [23.0, -8.0, 15.0, 20.0, 46.0], [-11.0, 17.0, 8.0, 11.0, 30.0],
+	[11.0, 17.0, 8.0, 11.0, 30.0]]
 const TOWER := [18.0, -175.0, -85.0]       # half-width, back and front of the tower's foot
 
 

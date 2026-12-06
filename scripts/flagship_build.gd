@@ -15,12 +15,14 @@ extends "res://scripts/warship_build.gd"
 # z, deck half-width, deck y, beam, upper knuckle y, lower knuckle y, keel half-width, keel y, trench half-width, depth
 const F_HULL := [
 	[-480.0, 76.0, -84.0, 104.0, -52.0, 40.0, 50.0, 70.0, 0.0, 0.0],
-	[-450.0, 82.0, -88.0, 110.0, -56.0, 40.0, 48.0, 72.0, 0.0, 0.0],
-	[-400.0, 84.0, -90.0, 112.0, -58.0, 40.0, 46.0, 74.0, 0.0, 0.0],
-	[-300.0, 84.0, -90.0, 112.0, -58.0, 40.0, 46.0, 74.0, 0.0, 0.0],
-	[-292.0, 84.0, -90.0, 112.0, -58.0, 40.0, 46.0, 74.0, 12.0, 10.0],
-	[120.0, 84.0, -90.0, 112.0, -58.0, 40.0, 46.0, 74.0, 12.0, 10.0],
-	[220.0, 80.0, -86.0, 106.0, -55.0, 38.0, 44.0, 70.0, 12.0, 10.0],
+	[-450.0, 82.0, -88.0, 110.0, -50.0, 36.0, 48.0, 72.0, 0.0, 0.0],
+	[-410.0, 84.0, -90.0, 114.0, -44.0, 30.0, 46.0, 74.0, 0.0, 0.0],
+	[-350.0, 84.0, -90.0, 150.0, -40.0, 28.0, 46.0, 74.0, 0.0, 0.0],
+	[-300.0, 84.0, -90.0, 150.0, -40.0, 28.0, 46.0, 74.0, 0.0, 0.0],
+	[-292.0, 84.0, -90.0, 150.0, -40.0, 28.0, 46.0, 74.0, 12.0, 10.0],
+	[120.0, 84.0, -90.0, 150.0, -40.0, 28.0, 46.0, 74.0, 12.0, 10.0],
+	[200.0, 82.0, -88.0, 150.0, -40.0, 28.0, 45.0, 72.0, 12.0, 10.0],
+	[260.0, 78.0, -84.0, 104.0, -50.0, 34.0, 42.0, 68.0, 12.0, 10.0],
 	[310.0, 72.0, -80.0, 96.0, -50.0, 35.0, 40.0, 64.0, 12.0, 10.0],
 	[390.0, 62.0, -72.0, 84.0, -44.0, 31.0, 36.0, 56.0, 12.0, 9.0],
 	[440.0, 56.0, -66.0, 76.0, -40.0, 28.0, 33.0, 50.0, 12.0, 8.0],
@@ -56,6 +58,18 @@ var coil_r := 18.0
 var trench_w := 12.0                       # the coil trench's half-width (the light lines run along its edges)
 var tower := TOWER
 var three_tier := true                     # the flagship's three-tier tower (a cruiser keeps the Meridian's own)
+var has_macs := false                      # secondary MACs in the bow face (the cruisers; the carrier refit lost hers)
+var carrier_decks := true                  # the flagship's flight decks along both flanks
+
+# the flight decks are part of the hull: between DECK_Z0 and DECK_ZF the hull is DECK_XO wide (sketch space). The
+# recovery bays sit in the slope behind them (z RAMP_A..DECK_Z0), the launch tubes in the slope ahead (DECK_ZF..RAMP_F).
+const DECK_Z0 := -350.0
+const DECK_ZF := 200.0
+const RAMP_A := -410.0
+const RAMP_F := 260.0
+const DECK_XO := 150.0
+const DECK_YT := -40.0
+const DECK_YB := 28.0
 
 
 func _init(warship) -> void:
@@ -78,6 +92,12 @@ func _init(warship) -> void:
 	strip_z = Vector2(-400, 120)
 	strip_y = [-50.0, 32.0]
 	ext_gun = false
+	hangar_z = []                                  # the flight decks are her hangars now
+	window_z = [[-290.0, -170.0], [-110.0, 70.0], [110.0, 190.0]]
+	window_s = Vector2(0.06, 0.2)
+	greeble_side = Vector2(-470, 300)
+	strip_z = Vector2(-344, 194)
+	strip_y = [-36.0, 24.0]
 
 
 ## the centre of the muzzle in the bow face (sketch space)
@@ -88,9 +108,12 @@ func muzzle_y() -> float:
 func build_static(kit: MeshKit) -> void:
 	super.build_static(kit)
 	bow_muzzle(kit)
-	mac_muzzles(kit)
+	if has_macs:
+		mac_muzzles(kit)
 	prow(kit)
 	spine_coils(kit)
+	if carrier_decks:
+		flight_decks(kit)
 
 
 # ---------------------------------------------------------------- the bow: an armoured face with the muzzle in it
@@ -344,6 +367,55 @@ func _face(kit: MeshKit, p: Array, out: Vector3) -> void:
 		kit.quad(p[0], p[1], p[2], p[3], n, uv[0], uv[1], uv[2], uv[3])
 
 
+# ---------------------------------------------------------------- the flight decks (the carrier refit)
+## Two flight decks built into the hull: amidships the hull swells out into broad armoured shoulders, 4.5 km across,
+## and the slopes where it narrows again carry the openings. Ahead of each deck, in the slope facing forwards and
+## out: five launch tubes one above the other. Behind it, in the slope facing aft: the recovery bay. The openings are
+## flat faces with the bay shader (the rooms behind them are drawn by the shader).
+func flight_decks(kit: MeshKit) -> void:
+	for s in [-1.0, 1.0]:
+		# the forward slope: from (beam at DECK_ZF) to (beam at RAMP_F); its edges are upright, so it is flat
+		var fa := Vector3(s * hp(3, DECK_ZF), 0.0, DECK_ZF)
+		var fb := Vector3(s * hp(3, RAMP_F), 0.0, RAMP_F)
+		var nf := Vector3(s * (RAMP_F - DECK_ZF), 0.0, hp(3, DECK_ZF) - hp(3, RAMP_F)).normalized()
+		for r in 5:
+			var v0 := 0.06 + r * 0.19
+			var v1 := v0 + 0.13
+			_ramp_bay(kit, s, DECK_ZF, RAMP_F, 0.14, 0.8, v0, v1, nf, 300.0, 0.5, 0.0, s < 0)
+		# the aft slope: the recovery bay
+		var na := Vector3(s * (DECK_Z0 - RAMP_A), 0.0, -(hp(3, DECK_Z0) - hp(3, RAMP_A))).normalized()
+		_ramp_bay(kit, s, RAMP_A, DECK_Z0, 0.12, 0.86, 0.12, 0.86, na, 420.0, 1.0, 1.0, s > 0)
+		_deck_strip(kit, fa + Vector3(0, hp(4, DECK_ZF) + 4.0, 0) + nf * 0.6, fb + Vector3(0, hp(4, RAMP_F) + 4.0, 0) + nf * 0.6, nf, 0.5)
+	kit.kind = 0.0
+	kit.tint = Color(1, 1, 1)
+
+
+## one opening in the slope between z0 and z1 on side s: u0..u1 along the slope, v0..v1 down the side band
+func _ramp_bay(kit: MeshKit, s: float, z0: float, z1: float, u0: float, u1: float, v0: float, v1: float, n: Vector3,
+		depth: float, style: float, hue: float, flip: bool) -> void:
+	var pts: Array = []
+	for uv in [Vector2(u0, v1), Vector2(u1, v1), Vector2(u1, v0), Vector2(u0, v0)]:
+		var z := lerpf(z0, z1, uv.x)
+		var top := hp(4, z)
+		var bot := hp(5, z)
+		pts.append(Vector3(s * hp(3, z), lerpf(top, bot, uv.y), z) + n * 0.9)
+	if flip:
+		bay_face(kit, pts[1], pts[0], pts[3], pts[2], n, depth, style, hue)
+	else:
+		bay_face(kit, pts[0], pts[1], pts[2], pts[3], n, depth, style, hue)
+
+
+## a thin light line from a to b on a face with normal n (the glowstrip shader)
+func _deck_strip(kit: MeshKit, a: Vector3, b: Vector3, n: Vector3, w: float) -> void:
+	kit.use("strip")
+	kit.auto_seed = false
+	kit.kind = 1.0
+	var up := Vector3(0, w, 0)
+	kit.quad(a - up, b - up, b + up, a + up, n, Vector2(a.z, 0), Vector2(b.z, 0), Vector2(b.z, 1), Vector2(a.z, 1))
+	kit.auto_seed = true
+	kit.kind = 0.0
+
+
 # ---------------------------------------------------------------- the command tower: three tiers
 func command_tower(kit: MeshKit) -> void:
 	if not three_tier:
@@ -373,6 +445,14 @@ func command_tower(kit: MeshKit) -> void:
 	_frustum_band(kit, bx - 28, z0 + 22, z1 - 22, -184, bx - 34, z0 + 26, z1 - 28, -204, 0.18, 0.82)
 	_frustum_band(kit, bx - 14, z0 + 12, z1 - 12, -149, bx - 24, z0 + 20, z1 - 20, -185, 0.45, 0.7)
 	_frustum_band(kit, bx, z0, z1, -84, bx - 12, z0 + 10, z1 - 10, -150, 0.62, 0.76)
+	if carrier_decks:                              # the flight-control gallery: glass all round, looking out over the bow
+		kit.use("hull")
+		kit.kind = 2.0
+		kit.paint(186, 191, 202)
+		kit.frustum(bx - 10, z1 - 30, z1 + 18, -150, bx - 16, z1 - 26, z1 + 10, -176, 512)
+		kit.use("window")
+		kit.tint = Color(1, 1, 1)
+		_frustum_band(kit, bx - 10, z1 - 30, z1 + 18, -150, bx - 16, z1 - 26, z1 + 10, -176, 0.2, 0.85)
 	kit.use("hull")
 	kit.kind = 3.0
 	kit.paint(170, 176, 188)

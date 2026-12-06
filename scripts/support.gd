@@ -314,7 +314,7 @@ func build() -> void:
 ## with copies of its materials, so the escorts never show the model ship's damage or its lights going out
 func _make_template(m) -> Node3D:
 	var map := {}
-	for src in [m.mat_hull, m.mat_window, m.mat_engine, m.mat_strip, m.mat_ring, m.mat_bore]:
+	for src in [m.mat_hull, m.mat_window, m.mat_engine, m.mat_strip, m.mat_ring, m.mat_bore, m.mat_bay]:
 		map[src] = src.duplicate()
 	map[m.mat_engine].set_shader_parameter("thrust", 0.55)
 	maps[m] = map
@@ -341,7 +341,6 @@ func _copy_into(m, src: Node, dst: Node3D, map: Dictionary) -> void:
 			var n := MultiMeshInstance3D.new()
 			n.multimesh = mm
 			n.transform = c.transform
-			n.material_override = map[m.mat_hull]
 			dst.add_child(n)
 		elif c is MeshInstance3D:
 			var n := MeshInstance3D.new()

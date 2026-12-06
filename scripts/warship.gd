@@ -113,6 +113,7 @@ var mat_gun: StandardMaterial3D
 var mat_ring: ShaderMaterial
 var mat_bore: ShaderMaterial
 var mat_shield: ShaderMaterial
+var mat_bay: ShaderMaterial
 var plume_mats: Array = []
 
 
@@ -147,8 +148,9 @@ class Turret:
 			flash = 1.0
 
 
-## A big gun. kind 0 = a fixed black tube that fires straight ahead (the Meridian's bow rail cannons, the flagship's
-## secondary MACs). kind 1 = broadside battery: a turret on the side with two black barrels that swing to the target.
+## A big gun. kind 0 = a fixed black tube that fires straight ahead (the Meridian's bow rail cannons / secondary MACs).
+## kind 1 = broadside battery: a turret on the side with two black barrels that swing to the target.
+## kind 2 = heavy laser turret on the flagship's deck: a long housing with twin emitters that swings to the target.
 class Battery:
 	var kind: int
 	var pos: Vector3
@@ -164,17 +166,53 @@ class Battery:
 	var side := 1
 	var node: Node3D
 	var barrels: Array = []
+	var house: Node3D                           # kind 1: the gun house (turns on its ring) and the cradle (lifts the guns)
+	var cradle: Node3D
+	var bb := Basis.IDENTITY                    # kind 1: the frame of its ring: y = the axis it turns on, z = out
+	var yaw := 0.0
+	var pitch := 0.0
 
 	func _init(k: int, p: Vector3, nn: Vector3, size: float) -> void:
 		kind = k
 		pos = p
 		n = nn
-		aim = Vector3(0, 0, 1) if k == 0 else Vector3(nn.x * 0.7, 0, 0.7).normalized()
 		s = size
+		if k == 1 and absf(n.y) < 0.5:          # on the side: the ring turns about the vertical, facing out
+			var zz := Vector3(n.x, 0, n.z).normalized()
+			var xx := Vector3.UP.cross(zz).normalized()
+			bb = Basis(xx, zz.cross(xx), zz)
+		elif k == 1 and n.y < 0.0:
+			bb = Basis(Vector3(1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, -1))
+		aim = Vector3(0, 0, 1) if k == 0 else _rest()
 		cool = int(G.hf(p.x * 0.13 + p.z * 0.71) * 40)
+		_angles()
 
 	func pivot() -> Vector3:
-		return pos + n * s
+		if kind == 1:
+			return pos + n * s * (1.6 if absf(n.y) < 0.5 else 1.0)
+		return pos + n * s * (1.6 if kind == 2 else 1.0)
+
+	## kind 1: how far the house is turned and the guns lifted to point along aim (the guns lift -17..63 degrees;
+	## a gun on the side swings no more than 100 degrees either way from straight out)
+	func _angles() -> void:
+		if kind != 1:
+			return
+		var la := bb.transposed() * aim
+		yaw = atan2(la.x, la.z)
+		if absf(n.y) < 0.5:
+			yaw = clampf(yaw, -1.75, 1.75)
+		pitch = clampf(atan2(la.y, Vector2(la.x, la.z).length()), -0.3, 1.1)
+
+	## kind 1: the point the guns lift about, and the frame of the guns, in ship space
+	func gun_frame() -> Transform3D:
+		var hb := bb * Basis(Vector3.UP, yaw)
+		var cp := pivot() + hb * Vector3(0, 0.95 * s, 1.05 * s)
+		return Transform3D(hb * Basis(Vector3.RIGHT, -pitch), cp)
+
+	func _rest() -> Vector3:                      # where the guns point at rest: out and forwards (deck guns: ahead)
+		if absf(n.y) > 0.5:
+			return Vector3(0, 0.12 * signf(n.y), 1).normalized()
+		return Vector3(n.x * 0.7, 0, 0.7).normalized()
 
 	## tl = the target in ship space (or null), rng = how far the guns reach (ship space)
 	func update(tl, rng: float) -> void:
@@ -185,7 +223,7 @@ class Battery:
 			cool -= 1
 		if kind == 0:
 			return
-		var want := Vector3(n.x * 0.7, 0, 0.7)    # resting: out and forwards
+		var want := _rest()
 		locked = false
 		if tl != null:
 			var d: Vector3 = tl - pivot()
@@ -198,18 +236,18 @@ class Battery:
 					want = (want + n * (0.2 - dn)).normalized()
 				locked = dist < rng
 		aim = aim.lerp(want.normalized(), 0.12).normalized()
+		_angles()
 
 	## the end of the barrel that fires next, in ship space
 	func muzzle() -> Vector3:
 		if kind == 0:
 			return Vector3(pos.x, pos.y, pos.z + length - recoil)
 		var p := pivot()
-		var h := sqrt(aim.x * aim.x + aim.z * aim.z)
-		var sx := aim.z / h if h > 0.001 else 1.0
-		var sz := -aim.x / h if h > 0.001 else 0.0
-		var k := 0.85 * s * side
-		var l := 7.6 * s - recoil
-		return Vector3(p.x + aim.x * l + sx * k, p.y + aim.y * l, p.z + aim.z * l + sz * k)
+		if kind == 2:                                 # a laser: the emitter that fires next
+			var bx := Basis(Vector3.UP.cross(aim).normalized(), aim.cross(Vector3.UP.cross(aim).normalized()), aim)
+			return p + bx * Vector3(0.62 * s * side, -0.05 * s, 7.4 * s)
+		var g := gun_frame()
+		return g * Vector3(0.62 * s * side, 0, 9.0 * s - recoil)
 
 
 ## A pod set into the hull: launch tubes under two armoured blast doors. When it has missiles to fire the doors
@@ -304,7 +342,7 @@ func setup(v: int) -> void:
 		hull_no = "01"
 		ship_class = "SUPPORT FLEET FLAGSHIP"
 		length_km = 16
-		rail_name = "SECONDARY MACS"
+		rail_name = "LASER TURRETS"
 		firepower = 1.0
 		toughness = 0.22
 		regen = 0.07
@@ -323,6 +361,8 @@ func setup(v: int) -> void:
 		hull_no = "21"
 		ship_class = "LANCE CLASS DESTROYER"
 		length_km = 3
+		max_speed = 24.0                            # the fastest ships of the line (7.2 km/s), and the quickest to turn
+		turn_rate = 0.012
 		present = false
 		controlled = false
 		cut_z = 0.0
@@ -346,7 +386,7 @@ func build() -> void:
 	hull_mi = MeshInstance3D.new()
 	hull_mi.name = "Hull"
 	hull_mi.mesh = kit.commit({"hull": mat_hull, "window": mat_window, "engine": mat_engine, "strip": mat_strip,
-		"gunring": mat_ring, "bore": mat_bore, "gun": mat_gun})
+		"gunring": mat_ring, "bore": mat_bore, "gun": mat_gun, "bay": mat_bay})
 	add_child(hull_mi)
 	hull_mi.set_instance_shader_parameter("accent", accent)
 	print(ship_name, " hull: ", kit.vertex_count(), " vertices")
@@ -396,6 +436,8 @@ func _make_materials() -> void:
 		mat_strip.set_shader_parameter("color", Color(0.12, 0.42, 0.75))
 		mat_ring.set_shader_parameter("glow", Color(0.45, 0.72, 1.0))
 		mat_bore.set_shader_parameter("glow", Color(0.6, 0.8, 1.0))
+	mat_bay = ShaderMaterial.new()
+	mat_bay.shader = load("res://shaders/bay.gdshader")
 	mat_shield = ShaderMaterial.new()
 	mat_shield.shader = load("res://shaders/shield.gdshader")
 
@@ -439,33 +481,34 @@ func _place_parts() -> void:
 	pods.append(MissilePod.new(0, Vector3(-58, 76, -395), true))
 
 
-## The flagship: 33 point-defence turrets, 2 secondary MACs in the bow beside the main gun, 10 broadside batteries,
-## 34 missile pods and a warhead silo.
+## The flagship after her carrier refit: 4 heavy laser turrets on the deck, 36 point-defence gun turrets round the
+## hull and on the flight decks, 10 broadside batteries (8 on the flight decks' outer faces, 2 on the hull aft of
+## them), 26 missile pods and a warhead silo. Her two secondary MACs were removed to make room for the hangars.
 func _place_flagship_parts() -> void:
 	var B = builder
 	var ts := 3.5
 	for s in [-1, 1]:
-		for z in [-400.0, -250.0, -110.0, 30.0, 140.0, 230.0, 320.0]:
+		for z in [-400.0, -250.0, -90.0, 30.0, 170.0, 250.0, 330.0]:
 			turrets.append(Turret.new(Vector3(s * (B.hp(1, z) - 12.0), -B.hp(2, z), z), Vector3(0, 1, 0), ts))
-		for z in [-210.0, -40.0, 120.0]:
-			turrets.append(Turret.new(Vector3(s * B.hp(3, z), 46, z), Vector3(s, 0, 0), ts))
+		for z in [-280.0, -120.0, 40.0, 170.0]:              # on the shoulders over the flight decks
+			turrets.append(Turret.new(Vector3(s * 124.0, 59.7, z), Vector3(s * 0.6, 0.8, 0), ts))
+		for z in [-200.0, 100.0]:                            # and under them
+			turrets.append(Turret.new(Vector3(s * 116.0, -43.0, z), Vector3(s * 0.4, -0.92, 0), ts))
 		for z in [-420.0, -260.0, -100.0, 60.0, 220.0, 360.0]:
 			turrets.append(Turret.new(Vector3(s * 30, -B.hp(7, z), z), Vector3(0, -1, 0), ts))
 	turrets.append(Turret.new(Vector3(0, 204, -397), Vector3(0, 1, 0), ts * 1.2))
-	# the two secondary MACs run inside the hull; their muzzles open in the bow face beside the main gun
-	var bow: float = B.bow_z()
-	for sx in [-1.0, 1.0]:
-		var b := Battery.new(0, Vector3(sx * B.mac_x, -B.muzzle_cy, bow - 150.0), Vector3(0, 0, 1), 10.0)
-		b.length = 152.0
-		batteries.append(b)
+	for z in [-160.0, 110.0]:                                # the four heavy lasers, beside the coil trench
+		for s in [-1, 1]:
+			batteries.append(Battery.new(2, Vector3(s * 40.0, -B.hp(2, z), z), Vector3(0, 1, 0), 11.0))
 	for s in [-1, 1]:
-		for z in [-390.0, -270.0, -40.0, 210.0, 290.0]:
-			batteries.append(Battery.new(1, Vector3(s * (B.hp(3, z) + 6.0), 0, z), Vector3(s, 0, 0), 9.0))
+		batteries.append(Battery.new(1, Vector3(s * (B.hp(3, -435.0) + 6.0), 0, -435.0), Vector3(s, 0, 0), 9.0))
+		for z in [-280.0, -140.0, 0.0, 140.0]:
+			batteries.append(Battery.new(1, Vector3(s * (B.DECK_XO + 6.0), -8.0, z), Vector3(s, 0, 0), 9.0))
 	for s in [-1, 1]:
-		for z in [-240.0, -150.0, -60.0, 30.0, 120.0, 210.0, 300.0]:
+		for z in [-240.0, -60.0, 30.0, 210.0, 300.0]:
 			pods.append(MissilePod.new(0, Vector3(s * 52, -B.hp(2, z), z), false))
-		for z in [-400.0, -300.0, -60.0, 190.0, 260.0]:
-			pods.append(MissilePod.new(1, Vector3(s * B.hp(3, z), -30, z), false))
+		for z in [-440.0, 300.0]:
+			pods.append(MissilePod.new(1, Vector3(s * B.hp(3, z), -24, z), false))
 		for z in [-350.0, -180.0, -20.0, 140.0, 300.0]:
 			pods.append(MissilePod.new(2, Vector3(s * 24, -B.hp(7, z), z), false))
 	pods.append(MissilePod.new(0, Vector3(-60, -B.hp(2, -300.0), -300), true))
@@ -500,8 +543,10 @@ func _keep_clear() -> void:
 	for t in turrets:
 		B.no_parts(t.pos.x - 13, t.pos.x + 13, -t.pos.y - 13, -t.pos.y + 13, t.pos.z - 13, t.pos.z + 13)
 	for b in batteries:
-		if b.kind == 1:
-			B.no_parts(b.pos.x - b.n.x * 6, b.pos.x + b.n.x * 32, -18, 18, b.pos.z - 24, b.pos.z + 24)
+		if b.kind == 2:
+			B.no_parts(b.pos.x - 34, b.pos.x + 34, -b.pos.y - 40, -b.pos.y + 6, b.pos.z - 34, b.pos.z + 34)
+		elif b.kind == 1:
+			B.no_parts(b.pos.x - b.n.x * 6, b.pos.x + b.n.x * 32, -b.pos.y - 18, -b.pos.y + 18, b.pos.z - 24, b.pos.z + 24)
 		elif not B.ext_gun:                           # a MAC inside the hull: nothing on top of its tube
 			B.no_parts(b.pos.x - 17, b.pos.x + 17, -b.pos.y - 17, -b.pos.y + 17, b.pos.z - 10, B.bow_z())
 	for p in pods:
@@ -510,14 +555,16 @@ func _keep_clear() -> void:
 		var ez: float = absf(p.a.z) * p.wa + absf(p.b.z) * (p.wb * 0.5 + 3) + absf(p.n.z) * 3
 		B.no_parts(p.pos.x - ex, p.pos.x + ex, -p.pos.y - ey, -p.pos.y + ey, p.pos.z - ez, p.pos.z + ez)
 	if variant == 1:
-		B.no_parts(-64, 64, -215, -88, -468, -322)                  # the tower
+		B.no_parts(-64, 64, -215, -88, -468, -290)                  # the tower and its flight-control gallery
 		for s in [-1, 1]:
-			B.no_parts(s * 108, s * 120, -48, -28, -135, 35)        # the name
+			B.no_parts(s * 96, s * 158, -60, 40, B.RAMP_A - 6, B.DECK_Z0 + 6)       # the recovery bays
+			B.no_parts(s * 96, s * 158, -60, 40, B.DECK_ZF - 6, B.RAMP_F + 6)       # the launch tubes
+			B.no_parts(s * 145, s * 160, -26, 2, -150, 30)                          # the name
 	elif variant == 2:
 		B.no_parts(-22, 22, -130, -30, -245, -80)                   # the tower and the fin
 		B.no_parts(-30, 30, -60, -30, 10, 115)                      # the deck turrets
 		for s in [-1, 1]:
-			B.no_parts(s * 44, s * 58, -14, 12, 30, 120)            # the name
+			B.no_parts(s * 40, s * 60, -14, 12, 30, 120)            # the name
 	else:
 		B.no_parts(-44, 44, -160, -60, -440, -340)
 		for s in [-1, 1]:
@@ -546,7 +593,7 @@ func _nav_points() -> Dictionary:
 		return {"side": Vector3(B.hp(3, -40.0) + 1.0, 0, -40), "bow_z": 200.0, "bow_y": 0.0, "mast": Vector3(-4, 132, -130),
 			"stern": Vector3(0, 38, -252), "tip": Vector3(0, 2, 272), "bridge": Vector3(0, 92, -112)}
 	if variant == 1:
-		return {"side": Vector3(113.5, 20, -100), "bow_z": 430.0, "bow_y": 20.0, "mast": Vector3(-16, 294, -404),
+		return {"side": Vector3(150.6, 20, 80), "bow_z": 430.0, "bow_y": 20.0, "mast": Vector3(-16, 294, -404),
 			"stern": Vector3(0, 84, -482), "tip": Vector3(0, 41, B.prow_tip + 2.0), "bridge": Vector3(0, 194, -355)}
 	return {"side": Vector3(113, 0, 40), "bow_z": 330.0, "bow_y": 30.0, "mast": Vector3(-14, 228, -404),
 		"stern": Vector3(0, 66, -472), "tip": Vector3(0, -B.prow_top.y + 1.0, B.prow_tip + 2.0), "bridge": Vector3(0, 140, -366)}
@@ -567,26 +614,58 @@ func _build_moving_parts() -> void:
 	kit = MeshKit.new()
 	builder.build_rail(kit)
 	var rail_mesh := kit.commit(mats)
-	var bs: float = batteries[batteries.size() - 1].s
+	var bs := 9.0
+	for b in batteries:
+		if b.kind == 1:
+			bs = b.s
 	kit = MeshKit.new()
 	builder.build_battery_head(kit, bs)
 	var head_mesh := kit.commit(mats)
 	kit = MeshKit.new()
+	builder.build_battery_cradle(kit, bs)
+	var cradle_mesh := kit.commit(mats)
+	kit = MeshKit.new()
 	builder.build_battery_barrel(kit, bs)
 	var barrel_mesh := kit.commit(mats)
+	kit = MeshKit.new()
+	builder.build_battery_base(kit, bs, true)
+	var sponson_mesh := kit.commit(mats)
+	kit = MeshKit.new()
+	builder.build_battery_base(kit, bs, false)
+	var ring_mesh := kit.commit(mats)
+	var laser_mesh: ArrayMesh = null
+	for b in batteries:
+		if b.kind == 2 and laser_mesh == null:
+			kit = MeshKit.new()
+			builder.build_laser_head(kit, b.s)
+			laser_mesh = kit.commit({"hull": mat_hull, "gun": mat_gun, "strip": mat_strip})
 	for b in batteries:
 		b.node = Node3D.new()
 		add_child(b.node)
 		var mi := MeshInstance3D.new()
-		mi.mesh = rail_mesh if b.kind == 0 else head_mesh
-		b.node.add_child(mi)
-		if b.kind == 1:
+		if b.kind == 1:                           # fixed ring (and sponson) -> house -> cradle -> two barrels
+			mi.mesh = sponson_mesh if absf(b.n.y) < 0.5 else ring_mesh
+			b.node.add_child(mi)
+			b.house = Node3D.new()
+			b.node.add_child(b.house)
+			var hm := MeshInstance3D.new()
+			hm.mesh = head_mesh
+			b.house.add_child(hm)
+			b.cradle = Node3D.new()
+			b.cradle.position = Vector3(0, 0.95 * bs, 1.05 * bs)
+			b.house.add_child(b.cradle)
+			var cm := MeshInstance3D.new()
+			cm.mesh = cradle_mesh
+			b.cradle.add_child(cm)
 			for k in [-1, 1]:
 				var bar := MeshInstance3D.new()
 				bar.mesh = barrel_mesh
-				bar.position = Vector3(k * 0.85 * b.s, 0, 1.0 * b.s)
-				b.node.add_child(bar)
+				bar.position = Vector3(k * 0.62 * bs, 0, 0.4 * bs)
+				b.cradle.add_child(bar)
 				b.barrels.append(bar)
+			continue
+		mi.mesh = rail_mesh if b.kind == 0 else laser_mesh
+		b.node.add_child(mi)
 	# point-defence turret heads: one MultiMesh (one draw call for all of them)
 	kit = MeshKit.new()
 	builder.build_turret_head(kit)
@@ -697,10 +776,10 @@ func _build_labels() -> void:
 	var name_pos := Vector3(112.7, 34.5, 70)
 	var num_z := 262.0
 	if variant == 1:
-		name_pos = Vector3(B.hp(3, -50.0) + 0.7, 38, -50)
+		name_pos = Vector3(B.DECK_XO + 0.7, 14, -60)
 		num_z = 400.0
-	elif variant == 2:
-		name_pos = Vector3(B.hp(3, 75.0) + 0.7, 0, 75)
+	elif variant == 2:                               # where the side is straight, so the name lies flat on it
+		name_pos = Vector3(B.hp(3, 75.0) + 0.8, 0, 75)     # (turned to follow the side as it narrows to the bow)
 		num_z = 120.0
 	for s in [-1, 1]:
 		var l := Label3D.new()
@@ -714,6 +793,10 @@ func _build_labels() -> void:
 		l.outline_size = 0
 		var x_axis := Vector3(0, 0, -s)
 		var z_axis := Vector3(s, 0, 0)
+		if variant == 2:
+			var zz := name_pos.z
+			x_axis = Vector3(s * (B.hp(3, zz - 10.0 * s) - B.hp(3, zz + 10.0 * s)), 0, -20.0 * s).normalized()
+			z_axis = x_axis.cross(Vector3.UP).normalized()
 		l.basis = Basis(x_axis, z_axis.cross(x_axis), z_axis)
 		l.position = Vector3(s * name_pos.x, name_pos.y, name_pos.z)
 		add_child(l)
@@ -1256,6 +1339,8 @@ func sync_visuals() -> void:
 	mat_hull.set_shader_parameter("lights", lk)
 	mat_window.set_shader_parameter("lights", lk)
 	mat_strip.set_shader_parameter("power", lk)
+	mat_bay.set_shader_parameter("lights", lk)
+	mat_bay.set_shader_parameter("t", t)
 	mat_engine.set_shader_parameter("power", lk if not alive else 1.0)
 	gun.position = Vector3(0, gun_y, gun_z0 - recoil)
 	mat_ring.set_shader_parameter("charge", cannon_charge)
@@ -1265,12 +1350,16 @@ func sync_visuals() -> void:
 	for b in batteries:
 		if b.kind == 0:
 			b.node.position = Vector3(b.pos.x, b.pos.y, b.pos.z - b.recoil)
-		else:
-			b.node.transform = Transform3D(basis_toward(b.aim, Vector3.UP), b.pivot())
+		elif b.kind == 1:
+			b.node.transform = Transform3D(b.bb, b.pivot())
+			b.house.rotation = Vector3(0, b.yaw, 0)
+			b.cradle.rotation = Vector3(-b.pitch, 0, 0)
 			for k in b.barrels.size():
 				var sgn := -1 if k == 0 else 1
 				var r: float = b.recoil if sgn == b.side else b.recoil * 0.3
-				b.barrels[k].position = Vector3(sgn * 0.85 * b.s, 0, 1.0 * b.s - r)
+				b.barrels[k].position = Vector3(sgn * 0.62 * b.s, 0, 0.4 * b.s - r)
+		else:
+			b.node.transform = Transform3D(basis_toward(b.aim, Vector3.UP), b.pivot())
 	var mm := turret_mm.multimesh
 	for i in turrets.size():
 		var tu = turrets[i]

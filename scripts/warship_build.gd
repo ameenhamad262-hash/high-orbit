@@ -62,6 +62,7 @@ var strip_z := Vector2(-400, 200)               # light strips along the sides
 var strip_y := [-46.0, 36.0]
 var rail_collar_z := 418.0
 var ext_gun := true                             # the Meridian's main gun lies on the deck, in a channel
+var open_bays := false                          # the hangar doors on the flanks are open, working bays (the cruisers)
 
 var war                          # the warship node (its turrets, guns and pods are placed before the hull is built)
 var keep_out: Array = []         # boxes (sketch space) where no small parts may go
@@ -450,13 +451,21 @@ func hull_fittings(kit: MeshKit) -> void:
 			kit.push()
 			kit.translate(s * (hp(3, z) + 0.5), hangar_y, z)
 			kit.box(3, hangar_size.x, hangar_size.y, 48, MeshKit.FC_ALL - (MeshKit.FC_XN if s > 0 else MeshKit.FC_XP))
-			kit.kind = 5.0
-			kit.paint(150, 156, 166)
 			kit.translate(s * 1.8, 0, 0)
 			var x := 0.0
 			var n := Vector3(s, 0, 0)
-			kit.quad(Vector3(x, -hh, -hl), Vector3(x, -hh, hl), Vector3(x, hh, hl), Vector3(x, hh, -hl), n,
-				Vector2(0, hh * 2), Vector2(hl * 2, hh * 2), Vector2(hl * 2, 0), Vector2(0, 0))
+			if open_bays:                          # an open bay: the room behind it is drawn by the bay shader
+				var fwd: bool = z == hangar_z[hangar_z.size() - 1]      # the front door launches, the back one recovers
+				var bl := Vector3(x, hh, -hl * s)
+				var br := Vector3(x, hh, hl * s)
+				bay_face(kit, bl, br, Vector3(x, -hh, hl * s), Vector3(x, -hh, -hl * s), n, 160.0, 0.0 if fwd else 1.0,
+					0.0 if fwd else 1.0)
+				kit.use("hull")
+			else:
+				kit.kind = 5.0
+				kit.paint(150, 156, 166)
+				kit.quad(Vector3(x, -hh, -hl), Vector3(x, -hh, hl), Vector3(x, hh, hl), Vector3(x, hh, -hl), n,
+					Vector2(0, hh * 2), Vector2(hl * 2, hh * 2), Vector2(hl * 2, 0), Vector2(0, 0))
 			kit.pop()
 	if not ext_gun:
 		return
@@ -468,6 +477,24 @@ func hull_fittings(kit: MeshKit) -> void:
 		kit.translate(0, -48, -280 + k * 95)
 		kit.box(34, 4, 12, 24, MeshKit.FC_ALL - MeshKit.FC_BOT)
 		kit.pop()
+	kit.kind = 0.0
+
+
+## A hangar opening: a flat face whose room is drawn by the bay shader. Corners bottom-left, bottom-right, top-right,
+## top-left (seen from outside); depth in units; style 0 hangar bay, 0.5 launch tube, 1 recovery bay; hue 0 white,
+## 1 amber. The face's size goes in UV2 and the rest in the vertex colour (see bay.gdshader).
+func bay_face(kit: MeshKit, bl: Vector3, br: Vector3, tr: Vector3, tl: Vector3, out: Vector3, depth: float,
+		style: float, hue: float) -> void:
+	kit.use("bay")
+	var keep_tint := kit.tint
+	var keep_auto := kit.auto_seed
+	kit.auto_seed = false
+	kit.seed = bl.distance_to(br)
+	kit.kind = bl.distance_to(tl)
+	kit.tint = Color(depth / 1000.0, style, hue)
+	kit.quad(bl, br, tr, tl, out, Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1))
+	kit.tint = keep_tint
+	kit.auto_seed = keep_auto
 	kit.kind = 0.0
 
 
@@ -553,6 +580,20 @@ func weapon_mounts(kit: MeshKit) -> void:
 	kit.kind = 2.0
 	kit.paint(150, 156, 168)
 	for b in war.batteries:
+		if b.kind == 2:                           # a heavy laser turret: an armoured ring on the deck
+			kit.push()
+			kit.translate(b.pos.x, -b.pos.y + 3.0, b.pos.z)
+			kit.rotate_x(PI / 2)
+			kit.paint(156, 162, 174)
+			kit.cyl(b.s * 2.7, b.s * 2.5, b.s * 0.9 + 3.0, 8, 40)
+			kit.pop()
+			kit.push()
+			kit.translate(b.pos.x, -b.pos.y - b.s * 0.9, b.pos.z)
+			kit.rotate_x(PI / 2)
+			kit.paint(120, 126, 138)
+			kit.cyl(b.s * 2.3, b.s * 2.3, 0.6, 32, 40, false)
+			kit.pop()
+			continue
 		if b.kind != 1:
 			continue
 		if b.n.y > 0.5:                           # a deck turret (the destroyers'): a round barbette
@@ -563,10 +604,7 @@ func weapon_mounts(kit: MeshKit) -> void:
 			kit.cyl(b.s * 2.3, b.s * 2.1, b.s * 1.1 + 3.0, 32, 40)
 			kit.pop()
 			continue
-		kit.push()                                # the base a broadside turret stands on, bolted to the side
-		kit.translate(b.pos.x - b.n.x * 2, -b.pos.y, b.pos.z)
-		kit.box(12, 30, 36, 24, MeshKit.FC_ALL - (MeshKit.FC_XN if b.n.x > 0 else MeshKit.FC_XP))
-		kit.pop()
+		# (a broadside on the side stands on its own sponson, built with its moving parts)
 	for b in war.batteries:                       # where the bow rail tubes leave the hull: a heavy collar
 		if b.kind != 0:
 			continue
@@ -754,39 +792,406 @@ func build_rail(kit: MeshKit) -> void:
 
 
 ## the head of a broadside battery (s = its size): an armoured block with a sloped cap
+## The broadside turret, in four parts that move separately (all sizes in s, sketch space, +y down, +z out along
+## the barrels at rest):
+##   build_battery_base    fixed to the hull: the bolted traverse ring, and for a gun on the side a sponson under it
+##                         that runs back into the hull (local -z). Its origin is the middle of the ring.
+##   build_battery_head    the gun house that swings round on the ring (about y): turntable, sloped armour, cheek
+##                         plates, an ammunition bustle, a cupola, a rangefinder, sensors and hatches.
+##   build_battery_cradle  the part that lifts the guns (about x, at 0.95 up and 1.05 forward of the ring): the mantlet,
+##                         trunnions, recoil sleeves and buffers.
+##   build_battery_barrel  one barrel from its breech, sliding back in its sleeve when it fires: a tapered tube in a
+##                         thermal jacket, a row of accelerator coils, a fume bulge and a slotted muzzle brake.
+func _bolt_ring(kit: MeshKit, r: float, y: float, n: int, b: float) -> void:
+	for i in n:
+		var a := TAU * i / n
+		kit.push()
+		kit.translate(cos(a) * r, y, sin(a) * r)
+		kit.box(b, b * 0.7, b, 20)
+		kit.pop()
+
+
+func build_battery_base(kit: MeshKit, s: float, side: bool) -> void:
+	kit.use("hull")
+	kit.kind = 2.0
+	kit.paint(150, 156, 168)
+	kit.push()                                    # the traverse ring the house turns on
+	kit.translate(0, 0.2 * s, 0)
+	kit.rotate_x(PI / 2)
+	kit.tube(1.6 * s, 1.2 * s, 0.2 * s, 32, 30, 0.5)
+	kit.pop()
+	kit.paint(128, 134, 146)
+	kit.push()
+	kit.translate(0, 0.34 * s, 0)
+	kit.rotate_x(PI / 2)
+	kit.cyl(1.78 * s, 1.78 * s, 0.14 * s, 32, 30)
+	kit.pop()
+	kit.paint(190, 196, 206)
+	_bolt_ring(kit, 1.42 * s, -0.01 * s, 24, 0.09 * s)
+	if not side:
+		kit.kind = 0.0
+		return
+	# the sponson: a cup under the ring that narrows downwards, on a corbel that runs back into the hull
+	kit.paint(146, 152, 164)
+	kit.push()                                    # (eight-sided: faceted armour, a flat face looking out)
+	kit.translate(0, 0.41 * s, 0)
+	kit.rotate_x(-PI / 2)
+	kit.rotate_z(PI / 8)
+	kit.cyl(1.8 * s, 1.05 * s, 1.5 * s, 8, 30)
+	kit.pop()
+	kit.paint(132, 138, 150)
+	kit.push()                                    # an armour band round its top
+	kit.translate(0, 0.62 * s, 0)
+	kit.rotate_x(-PI / 2)
+	kit.rotate_z(PI / 8)
+	kit.cyl(1.76 * s, 1.68 * s, 0.14 * s, 8, 30)
+	kit.pop()
+	kit.paint(146, 152, 164)
+	kit.push()
+	kit.translate(0, 0.95 * s, -1.75 * s)
+	kit.taper(3.5 * s, 1.5 * s, 3.2 * s, 1.1 * s, 1.75 * s, 30)
+	kit.pop()
+	kit.push()                                    # the corbel under it, sloping into the hull
+	kit.translate(0, 2.0 * s, -1.75 * s)
+	kit.taper(3.2 * s, 1.6 * s, 1.4 * s, 0.4 * s, 1.5 * s, 30)
+	kit.pop()
+	kit.paint(110, 116, 128)
+	for k: int in [-1, 1]:                             # rows of bolts down the corbel's sides
+		for i in 5:
+			kit.push()
+			kit.translate(k * 1.62 * s, (0.55 + i * 0.24) * s, -1.0 * s)
+			kit.box(0.08 * s, 0.08 * s, 0.08 * s, 20)
+			kit.pop()
+	kit.push()                                    # the ammunition trunk from the magazine inside the hull
+	kit.translate(0.7 * s, 1.55 * s, -1.75 * s)
+	kit.cyl(0.32 * s, 0.32 * s, 1.4 * s, 12, 30)
+	kit.pop()
+	kit.push()
+	kit.translate(0.7 * s, 1.55 * s, -0.4 * s)
+	kit.box(0.8 * s, 0.8 * s, 0.4 * s, 30)
+	kit.pop()
+	kit.push()                                    # a hatch underneath
+	kit.translate(-0.4 * s, 1.92 * s, -0.3 * s)
+	kit.box(0.7 * s, 0.06 * s, 0.9 * s, 20)
+	kit.pop()
+	kit.kind = 0.0
+
+
 func build_battery_head(kit: MeshKit, s: float) -> void:
 	kit.use("hull")
 	kit.kind = 2.0
-	kit.paint(176, 182, 194)
-	kit.box(2.4 * s, 1.8 * s, 2.6 * s, 30)
-	kit.push()
-	kit.translate(0, -0.45 * s, 1.3 * s)
-	kit.taper(2.4 * s, 0.9 * s, 1.8 * s, 0.2 * s, 0.8 * s, 30)
+	kit.paint(150, 156, 168)
+	kit.push()                                    # the turntable drum
+	kit.rotate_x(PI / 2)
+	kit.cyl(1.42 * s, 1.4 * s, 0.32 * s, 28, 30)
 	kit.pop()
+	kit.paint(178, 184, 196)
+	kit.frustum(1.32 * s, -1.6 * s, 1.15 * s, -0.3 * s, 1.0 * s, -1.32 * s, 0.38 * s, -1.56 * s, 30)
+	# cheek plates over the sloped sides, held on with bolts
+	kit.paint(162, 168, 180)
+	for k: int in [-1, 1]:
+		var b0 := Vector3(k * 1.36 * s, -0.4 * s, -1.25 * s)
+		var b1 := Vector3(k * 1.36 * s, -0.4 * s, 0.85 * s)
+		var t1 := Vector3(k * 1.06 * s, -1.42 * s, 0.25 * s)
+		var t0 := Vector3(k * 1.06 * s, -1.42 * s, -1.05 * s)
+		kit.face_out(b0, b1, t1, t0, Vector3(0, -0.9 * s, -0.3 * s), 30)
+		var off := Vector3(-k * 0.06 * s, 0, 0)
+		kit.face_out(b0 + off, b1 + off, b1 + Vector3(0, 0, 0), b0, Vector3(0, -2.0 * s, -0.3 * s), 30)
+		kit.paint(120, 126, 138)
+		for i in 6:
+			var t := (i + 0.5) / 6.0
+			for v: float in [0.2, 0.8]:
+				var p: Vector3 = b0.lerp(b1, t).lerp(t0.lerp(t1, t), v)
+				kit.push()
+				kit.translate(p.x + k * 0.035 * s, p.y, p.z)
+				kit.box(0.06 * s, 0.06 * s, 0.06 * s, 20)
+				kit.pop()
+		kit.paint(162, 168, 180)
+	# the ammunition bustle at the back, with vents and a loading hatch
+	kit.paint(166, 172, 184)
+	kit.push()
+	kit.translate(0, -0.82 * s, -2.05 * s)
+	kit.box(2.1 * s, 0.95 * s, 0.95 * s, 30)
+	kit.pop()
+	kit.push()
+	kit.translate(0, -1.3 * s, -1.58 * s)
+	kit.rotate_x(PI)
+	kit.taper(2.1 * s, 0.01 * s, 2.1 * s, 0.0, 0.95 * s, 30)
+	kit.pop()
+	kit.paint(110, 116, 128)
+	kit.push()
+	kit.translate(0, -0.85 * s, -2.54 * s)
+	kit.box(0.9 * s, 0.6 * s, 0.05 * s, 20)
+	kit.pop()
+	for k: int in [-1, 1]:
+		for i in 5:
+			kit.push()
+			kit.translate(k * 1.06 * s, (-0.5 - i * 0.13) * s, -2.05 * s)
+			kit.box(0.04 * s, 0.05 * s, 0.7 * s, 20)
+			kit.pop()
+	# the roof: a commander's cupola with vision blocks, a hatch, a vent, a sensor dome on a mast, an aerial
+	kit.paint(170, 176, 188)
+	kit.push()
+	kit.translate(0.45 * s, -1.56 * s, -0.7 * s)
+	kit.rotate_x(PI / 2)
+	kit.cyl(0.36 * s, 0.32 * s, 0.28 * s, 16, 20)
+	kit.pop()
+	kit.paint(70, 76, 88)
+	for i in 5:
+		var a := -PI * 0.5 + (i - 2) * 0.55
+		kit.push()
+		kit.translate(0.45 * s + sin(a) * 0.34 * s, -1.72 * s, -0.7 * s + cos(a) * 0.34 * s)
+		kit.rotate_y(a)
+		kit.box(0.14 * s, 0.08 * s, 0.05 * s, 20)
+		kit.pop()
+	kit.paint(150, 156, 168)
+	kit.push()
+	kit.translate(-0.45 * s, -1.6 * s, -0.95 * s)
+	kit.box(0.6 * s, 0.07 * s, 0.7 * s, 20)
+	kit.pop()
+	kit.paint(110, 116, 128)
+	for i in 4:
+		kit.push()
+		kit.translate(-0.45 * s, -1.6 * s, (-0.2 + i * 0.14) * s)
+		kit.box(0.55 * s, 0.05 * s, 0.05 * s, 20)
+		kit.pop()
+	kit.paint(150, 156, 168)
+	kit.push()
+	kit.translate(-0.75 * s, -1.56 * s, -1.25 * s)
+	kit.rotate_x(PI / 2)
+	kit.cyl(0.06 * s, 0.05 * s, 0.55 * s, 6, 20)
+	kit.pop()
+	kit.paint(200, 206, 214)
+	kit.push()
+	kit.translate(-0.75 * s, -2.11 * s, -1.25 * s)
+	kit.dome(0.22 * s, 12)
+	kit.pop()
+	kit.paint(60, 64, 72)
+	kit.push()
+	kit.translate(0.9 * s, -1.56 * s, -1.25 * s)
+	kit.rotate_x(PI / 2)
+	kit.cyl(0.02 * s, 0.015 * s, 1.4 * s, 4, 20, false)
+	kit.pop()
+	# the rangefinder: a tube across the back of the roof with a lens housing at each end
+	kit.paint(186, 192, 204)
+	kit.push()
+	kit.translate(-1.95 * s, -1.75 * s, -1.0 * s)
+	kit.rotate_y(PI / 2)
+	kit.cyl(0.13 * s, 0.13 * s, 3.9 * s, 12, 30)
+	kit.pop()
+	for k: int in [-1, 1]:
+		kit.paint(170, 176, 188)
+		kit.push()
+		kit.translate(k * 1.95 * s, -1.75 * s, -1.0 * s)
+		kit.box(0.34 * s, 0.38 * s, 0.5 * s, 20)
+		kit.pop()
+		kit.use("gun")
+		kit.paint(255, 255, 255)
+		kit.push()
+		kit.translate(k * 1.95 * s, -1.75 * s, -0.74 * s)
+		kit.box(0.24 * s, 0.24 * s, 0.03 * s, 20)
+		kit.pop()
+		kit.use("hull")
+		kit.paint(150, 156, 168)
+		kit.push()                                # its supports
+		kit.translate(k * 1.2 * s, -1.62 * s, -1.0 * s)
+		kit.box(0.14 * s, 0.2 * s, 0.2 * s, 20)
+		kit.pop()
+	# lifting eyes at the roof corners
+	kit.paint(120, 126, 138)
+	for k: int in [-1, 1]:
+		for z: float in [-1.2, 0.25]:
+			kit.push()
+			kit.translate(k * 0.88 * s, -1.6 * s, z * s)
+			kit.box(0.05 * s, 0.1 * s, 0.14 * s, 20)
+			kit.pop()
+	kit.kind = 0.0
+
+
+func build_battery_cradle(kit: MeshKit, s: float) -> void:
+	kit.use("hull")
+	kit.kind = 2.0
+	kit.paint(172, 178, 190)
+	kit.push()                                    # the mantlet: a heavy plate with a chamfered face
+	kit.translate(0, 0, -0.25 * s)
+	kit.box(2.4 * s, 1.1 * s, 0.6 * s, 30)
+	kit.pop()
+	kit.push()
+	kit.translate(0, 0, 0.05 * s)
+	kit.taper(2.4 * s, 1.1 * s, 2.0 * s, 0.72 * s, 0.4 * s, 30)
+	kit.pop()
+	kit.paint(140, 146, 158)
+	for k: int in [-1, 1]:                             # trunnion caps
+		kit.push()
+		kit.translate(k * 1.2 * s, 0, -0.3 * s)
+		kit.rotate_y(k * PI / 2)
+		kit.cyl(0.32 * s, 0.28 * s, 0.14 * s, 16, 20)
+		kit.pop()
+	for k: int in [-1, 1]:
+		var x := k * 0.62 * s
+		kit.paint(132, 138, 150)
+		kit.push()                                # the sleeve the barrel slides in
+		kit.translate(x, 0, 0.4 * s)
+		kit.cyl(0.33 * s, 0.3 * s, 1.9 * s, 16, 30)
+		kit.pop()
+		kit.push()
+		kit.translate(x, 0, 2.2 * s)
+		kit.cyl(0.37 * s, 0.37 * s, 0.14 * s, 16, 30)
+		kit.pop()
+		kit.paint(116, 122, 134)
+		for yy: float in [-0.38, 0.36]:                  # recoil buffers above and below
+			kit.push()
+			kit.translate(x, yy * s, 0.35 * s)
+			kit.cyl(0.1 * s, 0.1 * s, 1.6 * s, 8, 20)
+			kit.pop()
+			kit.push()
+			kit.translate(x, yy * s, 1.95 * s)
+			kit.cyl(0.13 * s, 0.13 * s, 0.1 * s, 8, 20)
+			kit.pop()
 	kit.kind = 0.0
 
 
 func build_battery_barrel(kit: MeshKit, s: float) -> void:
 	kit.use("gun")
 	kit.paint(255, 255, 255)
-	kit.tube(0.32 * s, 0.2 * s, 6.6 * s, 16, 40)
+	kit.push()
+	kit.cyl(0.25 * s, 0.2 * s, 8.6 * s, 16, 40)          # the tube, tapering to the muzzle
+	kit.pop()
+	kit.use("hull")
+	kit.kind = 3.0
+	kit.paint(150, 156, 168)
+	kit.push()                                            # the thermal jacket
+	kit.translate(0, 0, 1.6 * s)
+	kit.cyl(0.29 * s, 0.28 * s, 2.0 * s, 16, 30)
+	kit.pop()
+	kit.paint(96, 102, 114)
+	for i in 3:                                           # its joints
+		kit.push()
+		kit.translate(0, 0, (1.6 + i * 1.0) * s)
+		kit.cyl(0.31 * s, 0.31 * s, 0.06 * s, 16, 30)
+		kit.pop()
+	kit.paint(150, 156, 168)
+	kit.push()                                            # the fume bulge
+	kit.translate(0, 0, 3.9 * s)
+	kit.cyl(0.23 * s, 0.3 * s, 0.2 * s, 16, 30, false)
+	kit.translate(0, 0, 0.2 * s)
+	kit.cyl(0.3 * s, 0.3 * s, 0.4 * s, 16, 30, false)
+	kit.translate(0, 0, 0.4 * s)
+	kit.cyl(0.3 * s, 0.22 * s, 0.2 * s, 16, 30, false)
+	kit.pop()
+	kit.paint(120, 128, 142)
+	for i in 9:                                           # the accelerator coils
+		kit.push()
+		kit.translate(0, 0, (5.0 + i * 0.32) * s)
+		kit.cyl(0.27 * s, 0.27 * s, 0.12 * s, 16, 30)
+		kit.pop()
+	kit.paint(110, 116, 128)
+	kit.push()                                            # a conduit along the top feeding the coils
+	kit.translate(0, -0.27 * s, 1.6 * s)
+	kit.box(0.08 * s, 0.06 * s, 6.3 * s, 20)
+	kit.pop()
+	kit.paint(160, 166, 178)
+	kit.push()                                            # the muzzle brake, with baffles out to both sides
+	kit.translate(0, 0, 8.0 * s)
+	kit.box(0.5 * s, 0.46 * s, 0.62 * s, 30)
+	kit.pop()
+	for i in 3:
+		kit.push()
+		kit.translate(0, 0, (8.06 + i * 0.22) * s)
+		kit.box(0.74 * s, 0.32 * s, 0.07 * s, 20)
+		kit.pop()
+	kit.paint(70, 74, 82)
+	kit.push()
+	kit.translate(0, 0, 8.31 * s)
+	kit.tube(0.17 * s, 0.12 * s, 0.32 * s, 12, 30, 0.15)
+	kit.pop()
+	kit.kind = 0.0
 
 
-## a point-defence turret head (size 1): a block with twin barrels, pointing along +z
+## A heavy laser turret (size s): a long armoured housing with cooling fins, an optics block on the roof and twin
+## square emitter barrels with glowing lens collars, pointing along +z.
+func build_laser_head(kit: MeshKit, s: float) -> void:
+	kit.use("hull")
+	kit.kind = 2.0
+	kit.paint(180, 186, 198)
+	kit.push()
+	kit.translate(0, 0, -2.1 * s)
+	kit.taper(3.0 * s, 1.5 * s, 2.3 * s, 1.0 * s, 3.6 * s, 30)
+	kit.pop()
+	kit.paint(150, 156, 168)
+	kit.push()                                    # the base it turns on
+	kit.translate(0, 0.55 * s, -0.4 * s)
+	kit.box(3.3 * s, 0.5 * s, 3.4 * s, 30)
+	kit.pop()
+	kit.paint(126, 132, 144)
+	for k in [-1, 1]:                             # cooling fins along both sides
+		for i in 5:
+			kit.push()
+			kit.translate(k * 1.58 * s, -0.05 * s, -1.85 * s + i * 0.42 * s)
+			kit.box(0.16 * s, 0.95 * s, 0.22 * s, 20)
+			kit.pop()
+	kit.paint(200, 206, 218)
+	kit.push()                                    # the optics block
+	kit.translate(0, -0.85 * s, -0.7 * s)
+	kit.box(0.9 * s, 0.45 * s, 1.1 * s, 30)
+	kit.pop()
+	kit.kind = 0.0
+	kit.use("gun")
+	kit.paint(255, 255, 255)
+	for k in [-1, 1]:                             # the twin emitters
+		kit.push()
+		kit.translate(k * 0.62 * s, -0.05 * s, 1.3 * s)
+		kit.taper(0.62 * s, 0.62 * s, 0.46 * s, 0.46 * s, 6.0 * s, 30)
+		kit.pop()
+		kit.push()
+		kit.translate(k * 0.62 * s, -0.05 * s, 5.2 * s)
+		kit.box(0.8 * s, 0.8 * s, 0.35 * s, 30)
+		kit.pop()
+	kit.use("strip")                              # the lens collars glow
+	kit.auto_seed = false
+	kit.kind = 1.0
+	for k in [-1, 1]:
+		kit.push()
+		kit.translate(k * 0.62 * s, -0.05 * s, 7.31 * s)
+		kit.box(0.42 * s, 0.42 * s, 0.04 * s, 10, MeshKit.FC_F)
+		kit.pop()
+	kit.auto_seed = true
+	kit.kind = 0.0
+
+
+## a point-defence gun turret head (size 1), pointing along +z: an angular house with a sensor on the roof and two
+## rotary cannons of three barrels each
 func build_turret_head(kit: MeshKit) -> void:
 	kit.use("hull")
 	kit.kind = 2.0
 	kit.paint(175, 182, 194)
 	kit.push()
-	kit.translate(0, 0, 0.4)
-	kit.box(1.8, 1.5, 2.0, 20)
-	for k in [-1, 1]:
-		kit.push()
-		kit.translate(k * 0.55, 0, 2.0)
-		kit.box(0.38, 0.38, 3.0, 16)
-		kit.pop()
+	kit.translate(0, 0, -0.9)
+	kit.taper(2.1, 1.4, 1.5, 0.8, 1.9, 20)
+	kit.pop()
+	kit.paint(200, 206, 218)
+	kit.push()
+	kit.translate(0, -0.62, -0.4)
+	kit.box(0.6, 0.3, 0.7, 16)
 	kit.pop()
 	kit.kind = 0.0
+	kit.use("gun")
+	kit.paint(255, 255, 255)
+	for k in [-1, 1]:
+		kit.push()
+		kit.translate(k * 0.52, 0.05, 0.9)
+		kit.cyl(0.26, 0.24, 0.5, 10, 16)             # the barrel housing
+		for b in 3:
+			var a := TAU * b / 3.0 + 0.3
+			kit.push()
+			kit.translate(cos(a) * 0.12, sin(a) * 0.12, 0.5)
+			kit.cyl(0.06, 0.06, 2.2, 6, 16, false)
+			kit.pop()
+		kit.push()
+		kit.translate(0, 0, 2.4)
+		kit.cyl(0.22, 0.22, 0.2, 10, 16)             # the clamp near the muzzles
+		kit.pop()
+		kit.pop()
 
 
 ## one blast door: part of the hull plating, so it uses the hull material (sizes in Godot axes)

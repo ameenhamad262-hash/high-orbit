@@ -14,10 +14,11 @@ extends Node3D
 ## The missions (mission.gd) choose what jumps in: start_fleet() takes the escorts' classes and whether the carrier
 ## comes, add_group() brings more ships in from any direction while the battle goes on, and the multipliers below make
 ## the fleet tougher or hit harder.
-## The ships are built from stretched spheres (MeshKit.ellipsoid), so they are smooth and curved, unlike the warship.
+## The ships are hard alien metal: faceted hulls, armour slabs, blade wings, engine blocks (alien_build.gd).
 ## Class: Escort (in an Array).
 
 const MeshKit = preload("res://scripts/mesh_kit.gd")
+const AlienBuild = preload("res://scripts/alien_build.gd")
 const CARRIER_SCALE := 3000.0 / 1400.0          # the carrier is built 1400 units long and shown 3000 long (15 km)
 const CARRIER_JUMP_AT := 600                    # the carrier jumps 10 seconds after the first destroyer
 const FLEET_SLOTS := [                          # where each escort sits, relative to the carrier (fleet space)
@@ -25,11 +26,14 @@ const FLEET_SLOTS := [                          # where each escort sits, relati
 	Vector3(-2800, 300, 200), Vector3(2800, -300, 200), Vector3(0, 1600, -600)]
 const JUMP_AT := [0, 30, 60, 90, 120, 260, 320, 380]
 # glow points (sketch space: y down) - x, y, z, size, r, g, b
-const DESTROYER_GLOW := [[-46, 18, -278, 55, 130, 200, 255], [46, 18, -278, 55, 130, 200, 255], [0, 14, 335, 32, 255, 110, 230]]
-const BATTLESHIP_GLOW := [[0, 0, -615, 120, 130, 190, 255], [-150, 0, -380, 70, 150, 120, 255], [150, 0, -380, 70, 150, 120, 255],
-	[-150, 0, 385, 45, 255, 110, 230], [150, 0, 385, 45, 255, 110, 230], [0, -10, 665, 55, 255, 120, 230]]
-const CARRIER_GLOW := [[0, 0, -565, 170, 130, 190, 255], [-80, 10, -540, 90, 150, 120, 255], [80, 10, -540, 90, 150, 120, 255],
-	[0, -100, 800, 80, 255, 120, 230]]
+const DESTROYER_GLOW := [[-46, 16, -302, 46, 120, 255, 215], [46, 16, -302, 46, 120, 255, 215], [0, 2, 300, 30, 190, 255, 240],
+	[-172, 2, -204, 14, 150, 255, 230], [172, 2, -204, 14, 150, 255, 230]]
+const BATTLESHIP_GLOW := [[-48, -38, -692, 58, 120, 255, 215], [48, -38, -692, 58, 120, 255, 215], [-48, 38, -692, 58, 120, 255, 215],
+	[48, 38, -692, 58, 120, 255, 215], [0, 0, 656, 52, 190, 255, 240], [0, -150, -140, 26, 150, 255, 230], [0, -150, 160, 26, 150, 255, 230]]
+const CARRIER_GLOW := [[-110, 0, -772, 110, 120, 255, 215], [0, 0, -772, 120, 120, 255, 215], [110, 0, -772, 110, 120, 255, 215],
+	[-360, 0, -462, 70, 120, 255, 215], [360, 0, -462, 70, 120, 255, 215], [-140, -170, -380, 24, 150, 255, 230],
+	[140, -170, -380, 24, 150, 255, 230], [-140, -170, 150, 24, 150, 255, 230], [140, -170, 150, 24, 150, 255, 230],
+	[0, -100, 788, 60, 190, 255, 240], [-360, 0, 304, 60, 120, 230, 255], [360, 0, 304, 60, 120, 230, 255]]
 const BEAM_FROM := Vector3(0, 100, 800)         # the beam leaves the tip of the horn (carrier model space)
 const BEAM_CHARGE := 110
 const BEAM_FIRE := 270
@@ -68,7 +72,6 @@ var last_jump := 0                               # fleet_t when the last escort 
 var carrier: Node3D
 var halo: Node3D
 var orbs: Array = []
-var tendril_mm: MultiMesh
 var carrier_shield: MeshInstance3D
 var carrier_shield_mat: ShaderMaterial
 var carrier_hits: Array = []
@@ -147,7 +150,7 @@ class Escort:
 		var lz := dx * sin(yaw) + dz * cos(yaw)
 		var ly := w.y - pos.y
 		var k := 1.0 if shield > 0.0 else 0.8
-		return pow(lx / (len * 0.17 * k), 2) + pow(ly / (len * 0.13 * k), 2) + pow(lz / (len * 0.56 * k), 2) < 1.0
+		return pow(lx / (len * 0.3 * k), 2) + pow(ly / (len * 0.13 * k), 2) + pow(lz / (len * 0.56 * k), 2) < 1.0
 
 	func stretch() -> float:                     # stretched out of hyperspace for a moment
 		if t < 0 or t >= 60:
@@ -280,23 +283,12 @@ func build() -> void:
 	mat_alien.shader = load("res://shaders/alien.gdshader")
 	_build_carrier()
 	var kit := MeshKit.new()
-	kit.use("a")
-	_destroyer_parts(kit)
+	AlienBuild.destroyer(kit)
 	destroyer_mesh = kit.commit({"a": mat_alien})
 	kit = MeshKit.new()
-	kit.use("a")
-	_battleship_parts(kit)
+	AlienBuild.battleship(kit)
 	battleship_mesh = kit.commit({"a": mat_alien})
-
-
-## one stretched sphere (the parts of every alien ship); more triangles for the big parts
-func _aell(kit: MeshKit, x: float, y: float, z: float, ax: float, ay: float, az: float) -> void:
-	var r := maxf(ax, maxf(ay, az))
-	var seg := clampi(roundi(14 + 0.06 * r), 12, 44)
-	kit.push()
-	kit.translate(x, y, z)
-	kit.ellipsoid(ax, ay, az, seg, maxi(8, seg / 2))
-	kit.pop()
+	print("alien ships: destroyer ", destroyer_mesh.get_faces().size(), " battleship ", battleship_mesh.get_faces().size())
 
 
 func _build_carrier() -> void:
@@ -305,75 +297,37 @@ func _build_carrier() -> void:
 	carrier.visible = false
 	add_child(carrier)
 	var kit := MeshKit.new()
-	kit.use("a")
-	# main body, crest along the back, belly keel
-	_aell(kit, 0, 0, 0, 190, 125, 560)
-	_aell(kit, 0, -95, -40, 55, 62, 380)
-	_aell(kit, 0, 92, 60, 95, 52, 380)
-	for s in [-1, 1]:
-		_aell(kit, s * 150, 10, -80, 66, 66, 300)          # gill lobes
-		for k in 10:                                         # ribs along the flanks
-			var z := -380.0 + k * 85.0
-			var f := sqrt(maxf(0.05, 1.0 - pow(z / 560.0, 2)))
-			_aell(kit, s * 186 * f, -18, z, 24, 96 * f, 24)
-	for k in 6:                                              # horn: shrinking segments that curl up
-		var r := 66.0 * (1.0 - k * 0.13)
-		_aell(kit, 0, -k * k * 4.0, 470 + k * 58, r * 0.95, r * 0.8, r * 1.5)
-	for k in 7:                                              # spines on the crest
-		_aell(kit, 0, -200, -300 + k * 95, 13, 60, 22)
-	for s in [-1, 1]:                                        # swept, curling fins: chains of flat ellipsoids
-		for t in [-1, 1]:
-			for k in 7:
-				var u := k / 6.0
-				var r := 46.0 * (1.0 - 0.8 * u) + 8.0
-				_aell(kit, s * 110 + s * 300 * u, t * 75 + t * (110 * u - 70 * u * u), -330 - 260 * u * u - 40 * u,
-					r * 1.2, r * 0.35, r * 1.6)
+	AlienBuild.carrier(kit)
 	var body := MeshInstance3D.new()
 	body.mesh = kit.commit({"a": mat_alien})
 	carrier.add_child(body)
-	# the halo: a ring of beads spinning round the middle of the ship, with six bright orbs
+	# the drive ring: armoured segments turning round the stern, with six glowing emitter crystals
 	halo = Node3D.new()
-	halo.position = Vector3(0, 0, 230)
+	halo.position = Vector3(0, 0, -520)
 	carrier.add_child(halo)
 	kit = MeshKit.new()
-	kit.use("a")
-	var orb_kit := MeshKit.new()
-	orb_kit.use("a")
-	orb_kit.ellipsoid(34, 34, 34, 24, 12)
-	var orb_mesh := orb_kit.commit({"a": mat_alien})
-	for j in 60:
-		var an := TAU * j / 60.0
-		var p := Vector3(cos(an) * 218, sin(an) * 218 * 0.66, 0)
-		if j % 10 == 0:
-			var o := MeshInstance3D.new()
-			o.mesh = orb_mesh
-			o.position = Vector3(p.x, -p.y, p.z)
-			halo.add_child(o)
-			orbs.append(o)
-		else:
-			_aell(kit, p.x, p.y, p.z, 16, 16, 20)
-	var beads := MeshInstance3D.new()
-	beads.mesh = kit.commit({"a": mat_alien})
-	halo.add_child(beads)
-	# tendrils hanging under the belly: they sway, so each segment is one instance of a MultiMesh
-	kit = MeshKit.new()
-	kit.use("a")
-	kit.ellipsoid(1, 1, 1, 12, 8)
-	tendril_mm = MultiMesh.new()
-	tendril_mm.transform_format = MultiMesh.TRANSFORM_3D
-	tendril_mm.mesh = kit.commit({"a": mat_alien})
-	tendril_mm.instance_count = 40
-	var tmi := MultiMeshInstance3D.new()
-	tmi.multimesh = tendril_mm
-	carrier.add_child(tmi)
+	var crystal_kit := MeshKit.new()
+	AlienBuild.carrier_ring(kit, crystal_kit)
+	var ring := MeshInstance3D.new()
+	ring.mesh = kit.commit({"a": mat_alien})
+	halo.add_child(ring)
+	var crystal_mesh := crystal_kit.commit({"a": mat_alien})
+	for j in 6:
+		var an := TAU * j / 6.0 + 0.26
+		var o := MeshInstance3D.new()
+		o.mesh = crystal_mesh
+		o.position = Vector3(cos(an) * 317.0, sin(an) * 225.0, 0)
+		o.rotation = Vector3(0, 0, an + PI * 0.5)
+		halo.add_child(o)
+		orbs.append(o)
 	# the shield
 	carrier_shield_mat = ShaderMaterial.new()
 	carrier_shield_mat.shader = load("res://shaders/shield.gdshader")
 	carrier_shield_mat.set_shader_parameter("color", Color(0.45, 1.0, 0.95))
 	carrier_shield_mat.set_shader_parameter("hex_scale", 34.0)
 	carrier_shield = _shield_mesh(carrier_shield_mat)
-	carrier_shield.position = Vector3(0, 0, 100)
-	carrier_shield.scale = Vector3(270, 200, 860)
+	carrier_shield.position = Vector3(0, 0, 50)
+	carrier_shield.scale = Vector3(470, 250, 900)
 	carrier.add_child(carrier_shield)
 	for i in 8:
 		carrier_hits.append(Vector4(0, 1, 0, -100))
@@ -391,43 +345,6 @@ func _shield_mesh(m: ShaderMaterial) -> MeshInstance3D:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visible = false
 	return mi
-
-
-## The destroyer: a slim 600-unit dart with swept blade fins and two engine pods. +z is the nose.
-func _destroyer_parts(kit: MeshKit) -> void:
-	_aell(kit, 0, 0, 0, 52, 34, 230)
-	_aell(kit, 0, -30, -40, 22, 26, 150)
-	_aell(kit, 0, 10, 200, 34, 24, 95)
-	_aell(kit, 0, 14, 290, 16, 12, 40)
-	for s in [-1, 1]:
-		for k in 5:
-			var u := k / 4.0
-			_aell(kit, s * (40 + 110 * u), 8 - 10 * u, -60 - 140 * u * u, 30 * (1 - 0.6 * u) + 6, 7, 40 * (1 - 0.5 * u) + 8)
-		_aell(kit, s * 46, 18, -200, 18, 18, 70)
-	for k in 4:
-		_aell(kit, 0, 40, -150 + k * 90, 10, 22, 14)
-
-
-## The battleship: a 1200-unit body with two side hulls, ribs and swept fins above and below. +z is the nose.
-func _battleship_parts(kit: MeshKit) -> void:
-	_aell(kit, 0, 0, 0, 120, 85, 520)
-	_aell(kit, 0, -80, -60, 42, 50, 380)
-	_aell(kit, 0, 70, 40, 70, 40, 360)
-	_aell(kit, 0, 0, 470, 70, 56, 150)
-	_aell(kit, 0, -10, 600, 36, 28, 60)
-	for s in [-1, 1]:
-		_aell(kit, s * 150, 0, -40, 60, 48, 330)
-		_aell(kit, s * 150, 0, 300, 34, 28, 80)
-		for k in 7:
-			var z := -360.0 + k * 110.0
-			var f := sqrt(maxf(0.05, 1.0 - pow(z / 520.0, 2)))
-			_aell(kit, s * 118 * f, -16, z, 18, 70 * f, 18)
-		for k in 6:
-			var u := k / 5.0
-			_aell(kit, s * (160 + 160 * u), -30 - 60 * u, -260 - 180 * u * u, 40 * (1 - 0.7 * u) + 8, 9, 60 * (1 - 0.5 * u) + 10)
-			_aell(kit, s * (150 + 120 * u), 40 + 50 * u, -220 - 150 * u * u, 30 * (1 - 0.7 * u) + 6, 8, 46 * (1 - 0.5 * u) + 8)
-	for k in 5:
-		_aell(kit, 0, -150, -280 + k * 110, 10, 45, 16)
 
 
 # ================================================================= the fleet
@@ -484,7 +401,7 @@ func add_group(kinds: Array, start: Vector3, rest: Vector3, delay: int = 0) -> v
 		e.shield_mat.shader = load("res://shaders/shield.gdshader")
 		e.shield_mat.set_shader_parameter("color", Color(0.45, 1.0, 0.95))
 		e.shield_mi = _shield_mesh(e.shield_mat)
-		e.shield_mi.scale = Vector3(e.len * 0.17, e.len * 0.13, e.len * 0.56)
+		e.shield_mi.scale = Vector3(e.len * 0.3, e.len * 0.13, e.len * 0.56)
 		e.node.add_child(e.shield_mi)
 		e.node.visible = false
 		escorts.append(e)
@@ -732,18 +649,8 @@ func sync() -> void:
 		carrier.scale = Vector3(CARRIER_SCALE, CARRIER_SCALE, CARRIER_SCALE * enemy_stretch())
 		halo.rotation = Vector3(0, 0, -ring_angle)
 		for j in orbs.size():
-			var pulse := 1.0 + 0.15 * sin(G.tick * 0.1 + j * 10)
-			orbs[j].scale = Vector3.ONE * pulse
-		var i := 0
-		for j in 8:                                 # the tendrils sway
-			var bx := -140.0 + j * 40.0
-			var z0 := -350.0 + G.hf(j * 2.2) * 600.0
-			for k in 5:
-				var r := 13.0 * (1.0 - k * 0.15)
-				var sway := sin(G.tick * 0.03 + j + k * 0.7) * (10.0 + k * 8.0)
-				var bs := Basis.from_scale(Vector3(r, r * 1.3, r))
-				tendril_mm.set_instance_transform(i, Transform3D(bs, Vector3(bx + sway, -(110.0 + k * 34.0), z0 - k * 6.0)))
-				i += 1
+			var pulse := 1.0 + 0.1 * sin(G.tick * 0.1 + j * 10)
+			orbs[j].scale = Vector3(1.0, pulse, 1.0)
 		var now := G.tick / 60.0
 		var show := shield_flash_amount > 0.02
 		for h in carrier_hits:
@@ -787,10 +694,7 @@ func glow(fx) -> void:
 		for g in CARRIER_GLOW:
 			fx.spr(carrier.to_global(Vector3(g[0], -g[1], g[2])), g[3] * CARRIER_SCALE, Color8(g[4], g[5], g[6]), 200, 2.2)
 		for o in orbs:
-			fx.spr(o.global_position, 150 * CARRIER_SCALE, Color8(120, 255, 230), 170, 1.8)
-		for s in [-1, 1]:
-			for t in [-1, 1]:
-				fx.spr(carrier.to_global(Vector3(s * 410, -t * 115, -630)), 70 * CARRIER_SCALE, Color8(110, 220, 255), 190, 2.0)
+			fx.spr(o.global_position, 50 * CARRIER_SCALE, Color8(120, 255, 230), 150, 1.6)
 	if boom_t >= 0 and boom_t < 120:              # the expanding shock wave after the carrier is destroyed
 		var k := boom_t / 120.0
 		fx.spr(boom_pos, k * 9000.0, Color8(255, 200, 140), 200 * (1.0 - k), 2.0, 1)
@@ -946,9 +850,9 @@ func hits_carrier(w: Vector3) -> bool:
 		var ly := w.y - ep.y
 		var e: float
 		if enemy_shield > 0.0:
-			e = pow(lx / (270 * s), 2) + pow(ly / (200 * s), 2) + pow((lz - 100 * s) / (860 * s), 2)
+			e = pow(lx / (470 * s), 2) + pow(ly / (250 * s), 2) + pow((lz - 50 * s) / (900 * s), 2)
 		else:
-			e = pow(lx / (230 * s), 2) + pow(ly / (150 * s), 2) + pow((lz - 100 * s) / (720 * s), 2)
+			e = pow(lx / (300 * s), 2) + pow(ly / (130 * s), 2) + pow((lz - 20 * s) / (780 * s), 2)
 		if e < 1.0:
 			last_hit = -1
 			return true

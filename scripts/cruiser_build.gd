@@ -30,6 +30,9 @@ const C_HULL := [
 func _init(warship) -> void:
 	super(warship)
 	hull_t = C_HULL
+	has_macs = true
+	carrier_decks = false
+	open_bays = true
 	engines_t = ENGINES
 	hangar_z = HANGAR_Z
 	hangar_size = Vector2(42, 82)

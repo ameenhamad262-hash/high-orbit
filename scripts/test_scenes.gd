@@ -34,6 +34,31 @@ func run(main, scene: String) -> void:
 			steps(1000)
 			G.cam.shot = 10
 			G.cam.snap()
+		"viewer":                                 # a model on its own, for design previews
+			_viewer()
+		"alienship":                              # a close look at one alien ship: which = 0 destroyer, 1 battleship, 2 carrier
+			m.start_jump()
+			steps(1000)
+			var which := int(m._test.get("which", "1"))
+			var c3: Vector3
+			var yw: float
+			var ln: float
+			if which == 2:
+				c3 = f.enemy_pos()
+				yw = f.enemy_yaw
+				ln = 3000.0
+			else:
+				for e in f.escorts:
+					if e.kind == which and e.alive:
+						c3 = e.pos
+						yw = e.yaw
+						ln = e.len
+						break
+			var az := float(m._test.get("az", "0.7"))
+			var dist := ln * float(m._test.get("d", "0.9"))
+			var dir := Vector3(sin(yw + az), 0.35, cos(yw + az)).normalized()
+			G.cam.override_pose = [c3 + dir * dist, c3]
+			G.cam.step()
 		"carrier":
 			m.start_jump()
 			steps(900)
@@ -392,3 +417,232 @@ func _bot(n: int, lv: int) -> void:
 	else:
 		c.broadside_hot = false
 		c.guns_hot = false
+
+
+## design previews: model = dawnbreaker | meridian | alien_destroyer | alien_battleship | alien_carrier | shard |
+## kestrel | anvil | cockpit | hangar. The model sits at the origin pointing along yaw; the camera looks at focus (the
+## model's own space) from az (round from the bow, radians), el (up), d (distance in units).
+func _viewer() -> void:
+	var t: Dictionary = m._test
+	var model: String = t.get("model", "dawnbreaker")
+	var yw := float(t.get("yaw", "-0.64"))
+	G.meridian.present = false
+	G.meridian.visible = false
+	var subject: Node3D = null
+	var size := 1000.0
+	match model:
+		"dawnbreaker":
+			var f = G.flag
+			f.present = true
+			f.visible = true
+			f.alive = true
+			f.yaw = yw
+			f.position = Vector3.ZERO
+			f.rotation = Vector3(0, yw, 0)
+			f.thrust_vis = 0.5
+			G.war = f
+			G.space.set_ship_scale(3.0)
+			subject = f
+			size = 1000.0
+			if t.has("aimdemo"):                      # every gun tracking a target of its own (ship space)
+				var tg := [Vector3(-1700, 380, 1100), Vector3(-1500, -520, -900), Vector3(1600, 650, 500), Vector3(1800, -260, -1300)]
+				for b in f.batteries:
+					if b.kind == 0:
+						continue
+					var k := (0 if b.pos.x < 0.0 else 2) + (0 if b.pos.z > -60.0 else 1)
+					for i in 90:
+						b.update(tg[k], 1e9)
+		"destroyer":                                  # the Lance class destroyer (the model the support fleet copies)
+			var dd = G.dd_proto
+			dd.present = true
+			dd.visible = true
+			dd.alive = true
+			dd.yaw = yw
+			dd.position = Vector3.ZERO
+			dd.rotation = Vector3(0, yw, 0)
+			dd.thrust_vis = float(t.get("thrust", "0.9"))
+			subject = dd
+			size = 600.0
+			if t.has("aimdemo"):
+				for b in dd.batteries:
+					if b.kind == 1:
+						for i in 90:
+							b.update(Vector3(900, 260 if b.pos.z > 60.0 else 120, 700 if b.pos.z > 60.0 else -400), 1e9)
+			dd.sync_visuals()
+		"meridian":
+			var ms = G.meridian
+			ms.present = true
+			ms.visible = true
+			ms.yaw = yw
+			ms.rotation = Vector3(0, yw, 0)
+			subject = ms
+			size = 1000.0
+		"alien_destroyer", "alien_battleship", "alien_carrier":
+			var fl = G.fleet
+			if model == "alien_carrier":
+				subject = fl.carrier
+				fl.enemy_alive = true
+				fl.enemy_t = 900
+				fl.enemy_start = Vector3.ZERO
+				fl.enemy_rest = Vector3.ZERO
+				fl.enemy_yaw = yw
+				subject.visible = true
+				subject.scale = Vector3.ONE * fl.CARRIER_SCALE
+				size = 3000.0
+			else:
+				var mi := MeshInstance3D.new()
+				mi.mesh = fl.destroyer_mesh if model == "alien_destroyer" else fl.battleship_mesh
+				subject = Node3D.new()
+				subject.add_child(mi)
+				fl.add_child(subject)
+				size = 600.0 if model == "alien_destroyer" else 1200.0
+			subject.position = Vector3.ZERO
+			subject.rotation = Vector3(0, yw, 0)
+			fl.mat_alien.set_shader_parameter("t", 1.0)
+		"planet":                                     # the home world at its real size (a 1/50 model), the Dawnbreaker over it
+			var sp = G.space
+			var R := 25600.0
+			sp.planet_root.position = Vector3(0, -R - 3200.0, 0)
+			sp.planet_root.rotation = Vector3(0.35, 0.0, 1.25)   # the axis tipped over, so below us is about 20 degrees north
+			var sdir: Vector3 = sp.sun_dir()
+			if t.has("sun"):                          # a different time of day
+				var sv: PackedStringArray = str(t["sun"]).split(",")
+				sdir = Vector3(float(sv[0]), float(sv[1]), float(sv[2])).normalized()
+				sp.sun.look_at_from_position(Vector3.ZERO, -sdir, Vector3.UP)
+				for c in sp.planet_root.get_children():
+					if c is MeshInstance3D and c.material_override is ShaderMaterial:
+						c.material_override.set_shader_parameter("sun_world", sdir)
+			var em := ShaderMaterial.new()
+			em.shader = load("res://shaders/earth.gdshader")
+			em.set_shader_parameter("sun_world", sdir)
+			em.set_shader_parameter("cloud_turn", sp.planet_spin - sp.cloud_spin)
+			var cm := ShaderMaterial.new()
+			cm.shader = load("res://shaders/clouds2.gdshader")
+			cm.set_shader_parameter("sun_world", sdir)
+			for pair in [[sp.planet, R, em], [sp.clouds, R * 1.0035, cm]]:
+				var sm := SphereMesh.new()
+				sm.radius = pair[1]
+				sm.height = pair[1] * 2.0
+				sm.radial_segments = 768
+				sm.rings = 384
+				pair[0].mesh = sm
+				pair[0].material_override = pair[2]
+				pair[0].scale = Vector3.ONE
+			for c in sp.planet_root.get_children():
+				if c != sp.planet and c != sp.clouds and c is MeshInstance3D:
+					var am := SphereMesh.new()
+					am.radius = R * 1.012
+					am.height = R * 2.024
+					am.radial_segments = 384
+					am.rings = 192
+					c.mesh = am
+					if c.material_override is ShaderMaterial:
+						c.material_override.set_shader_parameter("falloff", 7.0)
+			sp.moon_pivot.visible = false
+			var hide: String = t.get("hide", "")
+			if "clouds" in hide:
+				sp.clouds.visible = false
+			if "atmo" in hide:
+				for c in sp.planet_root.get_children():
+					if c != sp.planet and c != sp.clouds and c is MeshInstance3D:
+						c.visible = false
+			if "ship" in hide:
+				G.flag.visible = false
+			var f = G.flag
+			f.present = true
+			f.visible = true
+			f.yaw = yw
+			f.position = Vector3.ZERO
+			f.rotation = Vector3(0, yw, 0)
+			G.war = f
+			G.space.set_ship_scale(3.0)
+			subject = f
+			size = 1000.0
+		"cockpit":                                    # the Kestrel's cockpit, off the Dawnbreaker's bow
+			var f = G.flag
+			f.present = true
+			f.visible = true
+			f.yaw = -0.64
+			f.position = Vector3.ZERO
+			f.rotation = Vector3(0, f.yaw, 0)
+			f.thrust_vis = 0.5
+			G.war = f
+			G.space.set_ship_scale(3.0)
+			var pv = preload("res://scripts/preview_models.gd").new()
+			subject = Node3D.new()
+			for mesh in [pv.kestrel_mesh(), pv.cockpit_mesh()]:
+				var mi := MeshInstance3D.new()
+				mi.mesh = mesh
+				subject.add_child(mi)
+			m.add_child(subject)
+			var cp: PackedStringArray = str(t.get("pos", "-1500,500,2200")).split(",")
+			var lk: PackedStringArray = str(t.get("look", "0,0,0")).split(",")
+			subject.position = f.lw(Vector3(float(cp[0]), float(cp[1]), float(cp[2])) / 3.0)
+			var tgt: Vector3 = f.lw(Vector3(float(lk[0]), float(lk[1]), float(lk[2])))
+			subject.basis = f.basis_toward(tgt - subject.position, Vector3.UP)
+			subject.rotate_object_local(Vector3(0, 0, 1), float(t.get("roll", "0.0")))
+			var eye_l := Vector3(0, 1.08, 2.1) * 0.2
+			G.cam.near = 0.01
+			G.cam.fov = float(t.get("fov", "70"))
+			var e3: Vector3 = subject.global_transform * eye_l
+			var fwd: Vector3 = subject.global_transform.basis.z.normalized()
+			var up: Vector3 = subject.global_transform.basis.y.normalized()
+			var aim: Vector3 = e3 + fwd * 50.0 - up * 1.0
+			G.cam.override_pose = [e3, aim]
+			for i in 3:
+				m.render_sync()
+			G.cam.step()
+			G.cam.look_at_from_position(e3, aim, up)
+			var layer := CanvasLayer.new()
+			layer.layer = 5
+			m.add_child(layer)
+			var ph = preload("res://scripts/pilot_hud.gd").new()
+			ph.demo = true
+			layer.add_child(ph)
+			var ctr: Vector3 = f.lw(Vector3(0, 0, -60))
+			if not G.cam.is_position_behind(ctr):
+				var sp2: Vector2 = G.cam.unproject_position(ctr)
+				var vp: Vector2 = m.get_viewport().get_visible_rect().size
+				var dist_km: float = e3.distance_to(f.global_position) * 5.0 / 1000.0
+				ph.targets = [[sp2, 46.0 * vp.y / 900.0, "ESV DAWNBREAKER", "%.1f KM  -  CARRIER" % dist_km, 3]]
+			var lamp := OmniLight3D.new()                 # the cockpit's own soft lighting
+			lamp.light_color = Color(0.55, 0.7, 1.0)
+			lamp.light_energy = 1.4
+			lamp.omni_range = 0.5
+			lamp.shadow_enabled = false
+			subject.add_child(lamp)
+			lamp.position = Vector3(0, 1.25, 2.0) * 0.2
+			return
+		_:
+			var pv = preload("res://scripts/preview_models.gd").new()
+			subject = pv.make(model)
+			m.add_child(subject)
+			subject.rotation = Vector3(float(t.get("rotx", "0")), yw, 0)
+			if t.has("pos"):
+				var pp: PackedStringArray = str(t["pos"]).split(",")
+				subject.position = Vector3(float(pp[0]), float(pp[1]), float(pp[2]))
+			size = pv.size
+	G.cam.director = false
+	if size < 100.0:
+		G.cam.near = size * 0.004
+	var az := float(t.get("az", "0.6"))
+	var el := float(t.get("el", "0.3"))
+	var d := float(t.get("d", str(size * 1.2)))
+	var fo: PackedStringArray = str(t.get("focus", "0,0,0")).split(",")
+	var focus: Vector3 = subject.global_transform * Vector3(float(fo[0]), float(fo[1]), float(fo[2]))
+	var a := yw + az
+	var eye := focus + Vector3(sin(a) * cos(el), sin(el), cos(a) * cos(el)) * d
+	if t.has("eye"):
+		var ev: PackedStringArray = str(t["eye"]).split(",")
+		eye = subject.global_transform * Vector3(float(ev[0]), float(ev[1]), float(ev[2]))
+	if t.has("weye"):                             # or both in world space
+		var we: PackedStringArray = str(t["weye"]).split(",")
+		var wf: PackedStringArray = str(t.get("wfocus", "0,0,0")).split(",")
+		eye = Vector3(float(we[0]), float(we[1]), float(we[2]))
+		focus = Vector3(float(wf[0]), float(wf[1]), float(wf[2]))
+	if t.has("fov"):
+		G.cam.fov = float(t["fov"])
+	G.cam.override_pose = [eye, focus]
+	for i in 3:
+		m.render_sync()
+	G.cam.step()
