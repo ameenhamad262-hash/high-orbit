@@ -1,4 +1,5 @@
 extends Camera3D
+var pilot_view := 0                  # flying a fighter: 0 no, 1 cockpit, 2 chase (pilot.gd)
 ## camera_rig.gd - the camera. Shot 0 is the free camera: moving the mouse swings it round the ship you command and
 ## the wheel zooms. C steps through the other shots; in the automatic show (H), and while the support fleet arrives,
 ## the "director" picks them by itself. Shots that follow a ship grow with it (the flagship is 3 times bigger).
@@ -30,6 +31,8 @@ func next_shot() -> void:
 
 
 func step() -> void:
+	if pilot_view != 0:                  # flying a fighter: pilot.gd places the camera
+		return
 	if director:
 		_direct()
 	var want := _desired()

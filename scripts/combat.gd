@@ -444,7 +444,10 @@ func _lasers(war, gt: int) -> void:
 			continue
 		var mz: Vector3 = war.lw(b.pivot())
 		var bolt = null
+		var shard = null
 		if laser_focus_t <= 0 or not near:
+			shard = G.wing.nearest_shard(mz, LASER_RANGE)
+		if shard == null and (laser_focus_t <= 0 or not near):
 			var bd := LASER_RANGE
 			for o in bolts:
 				if o.alive:
@@ -453,7 +456,9 @@ func _lasers(war, gt: int) -> void:
 						bd = d
 						bolt = o
 		var at = null
-		if bolt != null:
+		if shard != null:
+			at = shard.p
+		elif bolt != null:
 			at = bolt.p
 		elif near:
 			at = tp + (mz - tp).normalized() * fleet.target_len(gt) * 0.3
@@ -463,12 +468,14 @@ func _lasers(war, gt: int) -> void:
 		lasers_on += 1
 		if b.cool > 0:
 			continue
-		b.cool = 14 if bolt != null else 6
+		b.cool = 14 if (bolt != null or shard != null) else 6
 		b.side = -b.side
 		b.flash = 1.0
 		b.heat = minf(1.0, b.heat + 0.3)
 		beams.append([war.lw(b.muzzle()), at, 5])
-		if bolt != null:
+		if shard != null:
+			G.wing.hurt(shard, 1.2)
+		elif bolt != null:
 			bolt.alive = false
 			G.fx.blast(bolt.p, 90, 18, Color8(230, 200, 255))
 		else:

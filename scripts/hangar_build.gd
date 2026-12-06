@@ -657,7 +657,7 @@ static func materials(fighter: Dictionary) -> Dictionary:
 
 
 ## the whole bay as a node: the room, the parked fighters and yours on the catapult, the lights and the signs
-static func scene(fighter_mats: Dictionary, kestrel: Mesh, anvil: Mesh) -> Node3D:
+static func scene(fighter_mats: Dictionary, kestrel: Mesh, anvil: Mesh, with_you: bool = true) -> Node3D:
 	var root := Node3D.new()
 	var kit := MeshKit.new()
 	build(kit)
@@ -676,6 +676,7 @@ static func scene(fighter_mats: Dictionary, kestrel: Mesh, anvil: Mesh) -> Node3
 			f.position = Vector3(spot[0] * HS, 0.73 * HS + 0.26, spot[1] * HS)
 		root.add_child(f)
 	var you := MeshInstance3D.new()                    # your Kestrel on the catapult shuttle
+	you.visible = with_you
 	you.mesh = kestrel
 	you.position = Vector3(0, 0.75 * HS + 0.17, CAT_Z * HS)
 	root.add_child(you)

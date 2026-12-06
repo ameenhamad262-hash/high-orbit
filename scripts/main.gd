@@ -71,6 +71,7 @@ func _ready() -> void:
 	add_child(G.fx)
 	G.combat = Combat.new()
 	add_child(G.combat)
+	G.wing = preload("res://scripts/wing.gd").new()
 	G.meridian = Warship.new()
 	G.meridian.setup(0)
 	G.meridian.name = "Meridian"
@@ -89,6 +90,9 @@ func _ready() -> void:
 	add_child(G.fleet)
 	G.support = Support.new()
 	add_child(G.support)
+	add_child(G.wing)                              # (after the ships it carries fighters for)
+	G.pilot = preload("res://scripts/pilot.gd").new()
+	add_child(G.pilot)
 	G.cam = CameraRig.new()
 	add_child(G.cam)
 	G.sfx = Sfx.new()
@@ -149,9 +153,12 @@ func step() -> void:
 		sh.step()
 	G.support.step()
 	G.combat.step()
+	G.pilot.step()
+	G.wing.step()
 	G.mission.step()
 	G.fx.step()
 	G.cam.step()
+	G.pilot.render()
 	G.sfx.step()
 
 
@@ -161,6 +168,7 @@ func render_sync() -> void:
 		sh.sync_visuals()
 	G.fleet.sync()
 	G.support.sync()
+	G.wing.sync()
 	var fx = G.fx
 	fx.begin_frame(G.cam)
 	for sh in G.ships:
@@ -168,6 +176,7 @@ func render_sync() -> void:
 	G.fleet.glow(fx)
 	G.support.glow(fx)
 	G.combat.draw(fx)
+	G.wing.draw(fx)
 	fx.draw_effects()
 	fx.end_frame()
 
@@ -271,6 +280,14 @@ func start_free() -> void:
 	say("Free play: J calls the alien fleet, U the support fleet, ESC for the menu")
 
 
+## FLY A FIGHTER: the battle with the flagship already here, and you in her hangar
+func start_pilot() -> void:
+	start_free()
+	G.support.call_in(true)
+	G.fleet.start_fleet()
+	G.pilot.begin()
+
+
 func start_mission(i: int) -> void:
 	G.mission.stop()
 	reset_all()
@@ -354,6 +371,8 @@ func give_command(s) -> void:
 
 
 func reset_all() -> void:
+	if G.pilot != null:
+		G.pilot.end()
 	G.fleet.reset()
 	G.support.reset()
 	fire_t = -1
@@ -370,12 +389,24 @@ func reset_all() -> void:
 	G.meridian.controlled = true
 	G.space.set_ship_scale(1.0)
 	G.combat.reset()
+	G.wing.reset()
 	G.fx.reset()
 	G.cam.director = false
 	G.cam.shot = 0
 	G.cam.snap()
 	if mode == "free":
 		say("Scene reset")
+
+
+func launch_fighters() -> void:
+	var n: int = G.wing.launch()
+	say("Launching %d fighters" % n if n > 0 else "No fighters ready to launch")
+	action("launch")
+
+
+func recall_fighters() -> void:
+	var n: int = G.wing.recall()
+	say("%d fighters returning to land" % n if n > 0 else "No fighters out")
 
 
 func run_command(c: String) -> void:
@@ -398,6 +429,10 @@ func run_command(c: String) -> void:
 			say("Broadsides: fire at will")
 		"pods":
 			G.combat.launch_pods()
+		"launch", "fighters":
+			launch_fighters()
+		"recall", "land":
+			recall_fighters()
 		"nuke":
 			G.combat.fire_warhead()
 		"":
@@ -423,6 +458,8 @@ func cycle_quality() -> void:
 
 # ================================================================= keys and mouse
 func _unhandled_input(event: InputEvent) -> void:
+	if G.pilot.active and not paused and G.pilot.handle(event):
+		return
 	if G.menu.visible or mode == "menu":
 		return
 	var free := mode == "free"
@@ -481,6 +518,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				action("broadside")
 			KEY_P:
 				G.combat.launch_pods()
+			KEY_L:
+				if k.shift_pressed:
+					recall_fighters()
+				else:
+					launch_fighters()
 			KEY_N:
 				G.combat.fire_warhead()
 			KEY_SPACE:

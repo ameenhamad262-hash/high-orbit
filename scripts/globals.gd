@@ -11,6 +11,8 @@ var ships: Array = []   # both of them
 var dd_proto    # warship.gd: a hidden Lance class destroyer, the model the support fleet's destroyers are copied from
 var support     # support.gd: the support fleet (its arrival and its four escorts)
 var combat      # combat.gd: missiles, shells, plasma, hits
+var wing        # wing.gd: every fighter (Kestrels, Anvils, the aliens' Shards)
+var pilot       # pilot.gd: the fighter the player flies
 var fleet       # fleet.gd: the alien carrier and its escorts
 var fx          # fx.gd: glows, explosions, debris, lights
 var cam         # camera_rig.gd

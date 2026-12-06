@@ -114,9 +114,12 @@ func _draw() -> void:
 		draw_rect(Rect2(0, 0, sz.x, letter), Color.BLACK)
 		draw_rect(Rect2(0, sz.y - letter, sz.x, letter), Color.BLACK)
 	if not show_hud:
+		if G.pilot != null and G.pilot.active:       # flying: pilot_hud.gd draws the display; messages still show
+			_messages(sz.y - 60.0)
 		return
 	var top := letter + 12.0
 	var bot := sz.y - letter - 12.0
+	_crafts()
 	_allies()
 	_target()
 	_reticle()
@@ -150,6 +153,28 @@ func _flash_amount() -> float:
 
 
 # ---------------------------------------------------------------- top left: which ship, quality, frame rate, GPU
+## small marks on the fighters in view: blue ours, green the aliens' Shards (they are too small to see from afar)
+func _crafts() -> void:
+	var cam: Camera3D = G.cam
+	var n := 0
+	for c in G.wing.crafts:
+		if not c.alive() or c.state == "hangar":
+			continue
+		var d: float = c.p.distance_to(cam.global_position)
+		if d < 300.0 or d > 40000.0 or cam.is_position_behind(c.p):
+			continue
+		var s: Vector2 = cam.unproject_position(c.p) / ui
+		var col := CYAN if c.side == 0 else RED
+		var r := 3.0
+		draw_line(s + Vector2(-r, 0), s + Vector2(0, -r), _c(col, 170), 1.0)
+		draw_line(s + Vector2(0, -r), s + Vector2(r, 0), _c(col, 170), 1.0)
+		draw_line(s + Vector2(r, 0), s + Vector2(0, r), _c(col, 170), 1.0)
+		draw_line(s + Vector2(0, r), s + Vector2(-r, 0), _c(col, 170), 1.0)
+		n += 1
+		if n > 150:
+			break
+
+
 func _ship_block(x: float, y: float) -> void:
 	var war = G.war
 	htext(war.ship_name, Vector2(x, y + 14), CYAN, 255, 18)
@@ -352,6 +377,8 @@ func _weapon_block(xr: float, yb: float) -> void:
 	var war = G.war
 	var y := yb - 144
 	var R := HORIZONTAL_ALIGNMENT_RIGHT
+	var wg = G.wing
+	htext("FIGHTERS  %d OUT  /  %d ABOARD   (L LAUNCH,  SHIFT + L RECALL)" % [wg.count(0, true), wg.count(0, false) - wg.count(0, true)], Vector2(xr, y - 8), GREY, 200, 11, R)
 	htext("MISSILES", Vector2(xr, y + 9), GREY, 190, 11, R)
 	var ammo := int(c.missile_ammo)
 	htext("%d / 168" % ammo, Vector2(xr, y + 28), CYAN if ammo > 20 else RED, 255, 17, R)

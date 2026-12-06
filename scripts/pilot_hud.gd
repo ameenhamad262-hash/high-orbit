@@ -25,6 +25,7 @@ var hull := 1.0
 var shield := -1.0                # below 0: no shield fitted
 var objective := ""
 var targets: Array = []           # [screen pos, half size, label, range text, colour index]
+var aim_pt := Vector2(-1, -1)     # where the mouse points (pixels), when flying
 var ui := 1.0
 
 
@@ -95,6 +96,10 @@ func _draw() -> void:
 		var d := Vector2.from_angle(k * PI * 0.5)
 		ln(c + d * 28 * ui, c + d * 38 * ui, CYAN, 200)
 	draw_circle(c, 1.8 * ui, _c(CYAN, 240))
+	# ---- the mouse: where you want to go
+	if aim_pt.x >= 0.0:
+		arc(aim_pt, 9 * ui, 0, TAU, AMBER, 200)
+		draw_circle(aim_pt, 1.6 * ui, _c(AMBER, 230))
 	# ---- the flight-path marker: where the ship is actually going
 	var f := c + fpm * ui
 	arc(f, 7 * ui, 0, TAU, GREEN, 210)

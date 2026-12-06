@@ -139,6 +139,56 @@ func run(main, scene: String) -> void:
 						" escorts ", f.escorts.filter(func(e): return e.alive).size(), " war ", G.war.ship_class, " hull ", snappedf(G.war.hull, 0.1))
 			if m._test.get("quit", "") == "1":
 				m.get_tree().quit()
+		"wingtest":                               # the fighters: launch, fight the Shards, strike, come home
+			m.start_jump()
+			steps(700)
+			m.call_support()
+			steps(G.support.HANDOVER + 40)
+			var w = G.wing
+			print("launched ", w.launch())
+			for i in int(m._test.get("n", "3000")):
+				m.step()
+				if i == int(m._test.get("recall", "2400")):
+					print("recalled ", w.recall())
+				if i % 200 == 0:
+					var st := {}
+					for cr in w.crafts:
+						var key: String = ["K", "A", "S"][cr.type] + ":" + cr.state
+						st[key] = st.get(key, 0) + 1
+					var aux: Array = []
+					for cr in w.crafts:
+						if cr.state == "home" and aux.size() < 6:
+							aux.append(int(cr.aux))
+					print("t ", i, " ", st, " home ", aux, " rounds ", w.rounds.size(), " carrier ", f.enemy_alive, " shield ", snappedf(f.enemy_shield, 1),
+						" escorts ", f.escorts.filter(func(e): return e.alive).size(), " waves ", w.waves)
+			if m._test.get("quit", "") == "1":
+				m.get_tree().quit()
+		"pilottest":                              # FLY A FIGHTER: the hangar, the catapult, then flying at a Shard
+			m.start_pilot()
+			var pl = G.pilot
+			steps(int(m._test.get("wait", "450")))
+			print("stage ", pl.stage, " craft ", pl.craft.state, " flag present ", G.flag.present)
+			if m._test.has("view"):
+				pl.view = int(m._test["view"])
+				G.cam.pilot_view = pl.view
+			if m._test.get("others", "") == "1":
+				G.wing.launch()
+			if m._test.get("nolaunch", "") != "1":
+				pl.handle(_key(KEY_SPACE))
+			else:
+				m.step()
+			for i in int(m._test.get("n", "900")):
+				m.step()
+				if pl.tgt != null and pl.stage == "fly":
+					pl.aim = (pl.tgt.p - pl.craft.p).normalized()
+					pl._guns = pl.tgt.p.distance_to(pl.craft.p) < 700.0
+				if i % 150 == 0:
+					print("t ", i, " stage ", pl.stage, " state ", pl.craft.state, " speed m/s ", roundi(pl.craft.speed * 300),
+						" from ship km ", snappedf(pl.craft.p.distance_to(G.flag.position) * 0.005, 0.1), " target ",
+						(snappedf(pl.tgt.p.distance_to(pl.craft.p) * 0.005, 0.1) if pl.tgt != null else -1.0), " lock ", pl.lock_t,
+						" hull ", snappedf(pl.craft.hull, 0.01), " shards ", G.wing.count(1, true))
+			if m._test.get("quit", "") == "1":
+				m.get_tree().quit()
 		"probe":                                  # prints the state of the battle now and then (to find problems)
 			m.start_jump()
 			for i in int(m._test.get("n", "3000")):
@@ -666,3 +716,10 @@ func _viewer() -> void:
 	for i in 3:
 		m.render_sync()
 	G.cam.step()
+
+
+func _key(code: int) -> InputEventKey:
+	var e := InputEventKey.new()
+	e.keycode = code
+	e.pressed = true
+	return e

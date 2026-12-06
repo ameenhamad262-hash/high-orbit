@@ -21,6 +21,9 @@ const CONTROLS := [
 	["WEAPONS", [["CLICK  /  M", "missile salvo"], ["SPACE", "main gun (charges, then fires ahead)"], ["V", "bow guns (Meridian)  /  all lasers on target (Dawnbreaker)"],
 		["HOLD  B", "every broadside on your target (they fire on their own)"], ["HOLD  G", "point-defence guns on your target"], ["P", "pod barrage"], ["N", "warhead"],
 		["T", "next target"]]],
+	["FIGHTERS", [["L  /  SHIFT L", "launch / recall the ship's fighters"], ["MOUSE   W  S", "flying one: steer, throttle"],
+		["SHIFT   A  D", "boost (cruise drive far out), roll"], ["CLICK   R-CLICK", "guns, Viper missile (when locked)"],
+		["F   C   R", "next target, cockpit / chase view, land"]]],
 	["GAME", [["ESC", "pause menu"], ["U", "call the support fleet (when it can jump)"], ["Q", "graphics quality"], ["K", "sound on / off"],
 		["+  /  -", "display bigger / smaller"], ["F1", "hide the display"]]],
 	["FREE PLAY ONLY", [["J", "the alien fleet jumps in"], ["U", "the support fleet jumps in"], ["H", "automatic show"], ["X", "reset the battle"],
@@ -109,6 +112,7 @@ func _build() -> void:
 			items.append(["campaign", cont, nd, true])
 			items.append(["missions", "MISSIONS", "Choose any mission you have reached", true])
 			items.append(["free", "FREE PLAY", "The open battle: call the alien fleet and the support fleet when you like", true])
+			items.append(["pilot", "FLY A FIGHTER", "Launch in a Kestrel from the Dawnbreaker's hangar and take on the alien fighters", true])
 			items.append(["controls", "CONTROLS", "Every key in the game", true])
 			items.append(["settings", "SETTINGS", "Graphics, display size, sound", true])
 			var up = G.updater
@@ -285,6 +289,8 @@ func _activate(i: int) -> void:
 			open("missions")
 		"free":
 			G.main.start_free()
+		"pilot":
+			G.main.start_pilot()
 		"controls":
 			back_to = "pause" if screen == "pause" else "main"
 			open("controls")
