@@ -1,7 +1,9 @@
 ; High Orbit - Windows installer (NSIS 3)
 ; One file: installs the game for the current user (no administrator rights needed), adds Start menu and desktop
 ; shortcuts and an uninstaller (Settings > Apps), then offers to start the game.
-; Build:  makensis HighOrbit.nsi   (expects ..\build\HighOrbit\HighOrbit.exe, README.txt, LICENSE.txt)
+; Build:  makensis HighOrbit.nsi              -> x64 installer   (from ..\build\HighOrbit\)
+;         makensis -DARCH=arm64 HighOrbit.nsi  -> Windows on ARM installer (from ..\build\HighOrbit-arm64\,
+;                                                 which also holds override.cfg: Direct3D 12 first on Snapdragon)
 
 Unicode true
 SetCompressor /SOLID lzma
@@ -12,10 +14,16 @@ SetCompressorDictSize 64
 !define PUBLISHER "Ameen Yousuf Taher"
 !define EXE      "HighOrbit.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\HighOrbit"
-!define SRC      "..\build\HighOrbit"
+!ifdef ARCH
+  !define SRC    "..\build\HighOrbit-${ARCH}"
+  !define SUFFIX "-${ARCH}"
+!else
+  !define SRC    "..\build\HighOrbit"
+  !define SUFFIX ""
+!endif
 
 Name "${APP}"
-OutFile "..\build\HighOrbit-Setup-v${VERSION}.exe"
+OutFile "..\build\HighOrbit-Setup-v${VERSION}${SUFFIX}.exe"
 InstallDir "$LOCALAPPDATA\Programs\High Orbit"
 InstallDirRegKey HKCU "Software\HighOrbit" "InstallDir"
 RequestExecutionLevel user
@@ -30,6 +38,8 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 
 !include "MUI2.nsh"
+!include "x64.nsh"
+!include "LogicLib.nsh"
 !define MUI_ICON "..\icon.ico"
 !define MUI_UNICON "..\icon.ico"
 !define MUI_ABORTWARNING
@@ -60,6 +70,10 @@ Section "High Orbit" SecMain
   File "${SRC}\README.txt"
   File "${SRC}\LICENSE.txt"
   File "/oname=HighOrbit.ico" "..\icon.ico"
+  Delete "$INSTDIR\override.cfg"
+!ifdef ARCH
+  File "${SRC}\override.cfg"
+!endif
   WriteUninstaller "$INSTDIR\Uninstall High Orbit.exe"
   CreateDirectory "$SMPROGRAMS\High Orbit"
   CreateShortcut "$SMPROGRAMS\High Orbit\High Orbit.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
@@ -77,6 +91,15 @@ Section "High Orbit" SecMain
   WriteRegDWORD HKCU "${UNINST_KEY}" "EstimatedSize" 108000
 SectionEnd
 
+!ifdef ARCH
+Function .onInit
+  ${IfNot} ${IsNativeARM64}
+    MessageBox MB_ICONEXCLAMATION|MB_OK "This is the Windows on ARM (Snapdragon) version of High Orbit.$\r$\n$\r$\nThis PC is not an ARM PC - please download HighOrbit-Setup-v${VERSION}.exe instead."
+    Abort
+  ${EndIf}
+FunctionEnd
+!endif
+
 Function DesktopShortcut
   CreateShortcut "$DESKTOP\High Orbit.lnk" "$INSTDIR\${EXE}" "" "$INSTDIR\${EXE}" 0
 FunctionEnd
@@ -86,6 +109,7 @@ Section "Uninstall"
   Delete "$INSTDIR\README.txt"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\HighOrbit.ico"
+  Delete "$INSTDIR\override.cfg"
   Delete "$INSTDIR\Uninstall High Orbit.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\High Orbit\High Orbit.lnk"
