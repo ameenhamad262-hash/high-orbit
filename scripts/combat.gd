@@ -720,7 +720,7 @@ func missile_hit(at: Vector3, k: float) -> void:
 	else:
 		G.fx.blast(at, 120 * sqrt(maxf(k, 0.1)), 36, Color8(255, 190, 110))
 		G.sfx.play_at("boom_s" if k < 0.6 else "boom_m", at)
-		fleet.hurt_enemy(0.0, 5.0 * k)
+		fleet.hurt_enemy(0.0, 5.0 * k, at)
 
 
 ## a main-gun shell: power 1 takes away 80 points of shield and then hull
@@ -776,7 +776,7 @@ func rail_hit(at: Vector3, power: float, heavy: bool) -> void:
 	else:
 		G.fx.blast(at, 90, 26, Color8(255, 200, 140))
 		G.sfx.play_at("boom_s", at)
-		fleet.hurt_enemy(0.0, 5.0 * power)
+		fleet.hurt_enemy(0.0, 5.0 * power, at)
 
 
 ## the warhead goes off: every ship close to the blast loses its shield and takes hull damage

@@ -891,9 +891,9 @@ func _fly() -> void:
 		speed = clampf(speed, -4.0, max_speed)
 		climb = lerpf(climb, ((1.0 if kr else 0.0) - (1.0 if kf else 0.0)) * 4.5, 0.08)
 	var p := position + forward() * speed
-	p.y = clampf(p.y + climb, -900.0, 3500.0)
-	p.x = clampf(p.x, -40000.0, 40000.0)
-	p.z = clampf(p.z, -40000.0, 40000.0)
+	p.y = clampf(p.y + climb, -6000.0, 8000.0)       # within 30-40 km of the fleet's orbit
+	p.x = clampf(p.x, -230000.0, 230000.0)           # and within the map (theatre.gd: 1150 km each way)
+	p.z = clampf(p.z, -230000.0, 230000.0)
 	position = p
 	rotation = Vector3(pitch, yaw, roll)
 	var thr := 1.0 if kw else (0.1 if ks_ else 0.25)

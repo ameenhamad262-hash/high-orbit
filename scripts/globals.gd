@@ -22,6 +22,8 @@ var mission     # mission.gd: the campaign's missions (objectives, waves, the tr
 var menu        # menu.gd: the title screen, pause menu and result screen
 var profile     # profile.gd: saved progress and settings
 var updater     # updater.gd: finds and installs new versions in place
+var theatre     # theatre.gd: the map, its five places and the jump drive
+var mapview     # map_view.gd: the tactical map (TAB) and the place markers
 @onready var patch = get_node("/root/Patch")   # patch_loader.gd: the update in use, the running version
 var tick := 0   # game frames since the start (60 per second)
 

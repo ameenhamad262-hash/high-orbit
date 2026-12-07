@@ -4,7 +4,7 @@ extends Control
 ## scene (the support fleet drops out of slipspace behind the title).
 ##
 ## Keys: UP/DOWN (or W/S) move, LEFT/RIGHT change a setting, ENTER or SPACE choose, ESC goes back. The mouse works too.
-## Screens: "main", "missions", "controls", "settings", "pause", "result".
+## Screens: "main", "missions", "skirmish", "controls", "settings", "pause", "result".
 
 const PAL := [Color8(110, 225, 255), Color8(255, 196, 90), Color8(255, 96, 84), Color8(130, 255, 175), Color8(200, 215, 235),
 	Color8(255, 255, 255)]
@@ -24,6 +24,8 @@ const CONTROLS := [
 	["FIGHTERS", [["L  /  SHIFT L", "launch / recall the ship's fighters"], ["MOUSE   W  S", "flying one: steer, throttle"],
 		["SHIFT   A  D", "boost (cruise drive far out), roll"], ["CLICK   R-CLICK", "guns, Viper missile (when locked)"],
 		["F   C   R", "next target, cockpit / chase view, land"]]],
+	["MAP", [["TAB", "the tactical map"], ["1 - 5", "pick a place (on the map)"], ["J", "jump the fleet there (on the map)"],
+		["E", "Anvil: drop bombs on a close pass"]]],
 	["GAME", [["ESC", "pause menu"], ["U", "call the support fleet (when it can jump)"], ["Q", "graphics quality"], ["K", "sound on / off"],
 		["+  /  -", "display bigger / smaller"], ["F1", "hide the display"]]],
 	["FREE PLAY ONLY", [["J", "the alien fleet jumps in"], ["U", "the support fleet jumps in"], ["H", "automatic show"], ["X", "reset the battle"],
@@ -111,8 +113,10 @@ func _build() -> void:
 			var nd: String = "Mission %d  -  %s" % [nm + 1, G.mission.LEVELS[nm]["name"].capitalize()]
 			items.append(["campaign", cont, nd, true])
 			items.append(["missions", "MISSIONS", "Choose any mission you have reached", true])
+			items.append(["skirmish", "SKIRMISH", "Set up a battle: your fleet, the enemy, where, how hard", true])
 			items.append(["free", "FREE PLAY", "The open battle: call the alien fleet and the support fleet when you like", true])
 			items.append(["pilot", "FLY A FIGHTER", "Launch in a Kestrel from the Dawnbreaker's hangar and take on the alien fighters", true])
+			items.append(["flight", "FREE FLIGHT", "No enemy anywhere: a Kestrel, the cruise drive and the whole map", true])
 			items.append(["controls", "CONTROLS", "Every key in the game", true])
 			items.append(["settings", "SETTINGS", "Graphics, display size, sound", true])
 			var up = G.updater
@@ -130,6 +134,14 @@ func _build() -> void:
 			for i in G.mission.LEVELS.size():
 				var d: Dictionary = G.mission.LEVELS[i]
 				items.append(["m%d" % i, d["name"], d["kind"], true])
+			items.append(["back", "BACK", "", true])
+		"skirmish":
+			items.append(["sk_ship", "YOUR FLEET", "", true])
+			items.append(["sk_enemy", "ENEMY", "", true])
+			items.append(["sk_fighters", "ALIEN FIGHTERS", "", true])
+			items.append(["sk_where", "WHERE", "", true])
+			items.append(["sk_diff", "DIFFICULTY", "", true])
+			items.append(["sk_start", "START THE BATTLE", "", true])
 			items.append(["back", "BACK", "", true])
 		"controls":
 			items.append(["back", "BACK", "", true])
@@ -154,10 +166,15 @@ func _build() -> void:
 			items.append(["menu", "QUIT TO MAIN MENU", "", true])
 		"result":
 			var m = G.mission
-			if m.result == "win" and m.level < m.LEVELS.size() - 1:
+			if m.result == "win" and m.is_campaign() and m.level < m.LEVELS.size() - 1:
 				items.append(["next", "NEXT MISSION", G.mission.LEVELS[m.level + 1]["name"], true])
+			if m.result != "win" and m.checkpoint > 0 and m.is_campaign():
+				items.append(["cp", "RETRY FROM CHECKPOINT %d" % m.checkpoint, "", true])
 			items.append(["restart", "RETRY" if m.result != "win" else "PLAY AGAIN", "", true])
-			items.append(["missions", "MISSIONS", "", true])
+			if m.level == m.SKIRMISH:
+				items.append(["skirmish", "SKIRMISH SETUP", "", true])
+			else:
+				items.append(["missions", "MISSIONS", "", true])
 			items.append(["menu", "MAIN MENU", "", true])
 
 
@@ -257,7 +274,7 @@ func _back() -> void:
 	match screen:
 		"main":
 			pass
-		"missions":
+		"missions", "skirmish":
 			open("main")
 		"controls", "settings":
 			G.profile.save_file()
@@ -291,6 +308,16 @@ func _activate(i: int) -> void:
 			G.main.start_free()
 		"pilot":
 			G.main.start_pilot()
+		"flight":
+			G.main.start_flight()
+		"skirmish":
+			open("skirmish")
+		"sk_start":
+			G.main.start_skirmish(G.mission.sk)
+		"sk_ship", "sk_enemy", "sk_fighters", "sk_where", "sk_diff":
+			_change(1)
+		"cp":
+			G.main.start_mission(G.main.last_level, G.mission.checkpoint)
 		"controls":
 			back_to = "pause" if screen == "pause" else "main"
 			open("controls")
@@ -305,7 +332,7 @@ func _activate(i: int) -> void:
 		"resume":
 			_resume()
 		"restart":
-			G.main.start_mission(G.mission.level if G.mission.level >= 0 else G.main.last_level)
+			G.main.start_mission(G.main.last_level)
 		"reset_battle":
 			G.main.reset_all()
 			_resume()
@@ -346,16 +373,37 @@ func _activate(i: int) -> void:
 
 
 func _launch(i: int) -> void:
-	if i < G.profile.unlocked:
+	if G.profile.is_open(i):
 		G.main.start_mission(i)
 
 
 ## LEFT / RIGHT on a settings row
 func _change(d: int) -> void:
-	if screen != "settings" or sel >= items.size():
+	if (screen != "settings" and screen != "skirmish") or sel >= items.size():
 		return
 	var p = G.profile
+	var sk: Dictionary = G.mission.sk
 	match items[sel][0]:
+		"sk_ship":
+			sk["ship"] = 1 - sk["ship"]
+			_tick()
+			return
+		"sk_enemy":
+			sk["enemy"] = posmod(sk["enemy"] + d, G.mission.SK_ENEMY.size())
+			_tick()
+			return
+		"sk_fighters":
+			sk["fighters"] = not sk["fighters"]
+			_tick()
+			return
+		"sk_where":
+			sk["where"] = posmod(sk["where"] + 1 + d, 5) - 1
+			_tick()
+			return
+		"sk_diff":
+			sk["diff"] = posmod(sk["diff"] + d, 3)
+			_tick()
+			return
 		"quality":
 			p.quality = posmod(p.quality + d, 3)
 		"hud":
@@ -389,6 +437,17 @@ func _value(id: String) -> String:
 			return "ON" if p.shake else "OFF"
 		"updates":
 			return "ON" if p.check_updates else "OFF"
+		"sk_ship":
+			return "DAWNBREAKER GROUP" if G.mission.sk["ship"] == 1 else "MERIDIAN ALONE"
+		"sk_enemy":
+			return G.mission.SK_ENEMY[G.mission.sk["enemy"]][0]
+		"sk_fighters":
+			return "ON" if G.mission.sk["fighters"] else "OFF"
+		"sk_where":
+			var w: int = G.mission.sk["where"]
+			return "HIGH ORBIT" if w < 0 else G.theatre.ZONES[w]["name"]
+		"sk_diff":
+			return ["EASY", "NORMAL", "HARD"][G.mission.sk["diff"]]
 	return ""
 
 
@@ -483,6 +542,8 @@ func _draw() -> void:
 			_draw_controls(a)
 		"settings":
 			_draw_settings(a)
+		"skirmish":
+			_draw_skirmish(a)
 		"pause":
 			_draw_pause(a)
 		"result":
@@ -524,8 +585,11 @@ func _footer(a: float, keys: String) -> void:
 func _draw_main(a: float) -> void:
 	left_shade(560, a)
 	var x := 70.0
-	_title(x, 170, a, true)
-	var y := _list(x, 300, a)
+	var ty := clampf(vs.y * 0.235, 110.0, 170.0)
+	_title(x, ty, a, true)
+	var ly := ty + 108.0
+	var gap := clampf((vs.y - 120.0 - ly) / maxf(items.size(), 1.0), 22.0, 42.0)  # ten rows still clear the lines below
+	var y := _list(x, ly, a, 20 if gap >= 38.0 else (17 if gap >= 28.0 else 15), gap)
 	if sel < items.size() and items[sel][2] != "":
 		text(items[sel][2], Vector2(x, y + 10), CYAN, 0.8 * a, 13)
 	var p = G.profile
@@ -534,7 +598,7 @@ func _draw_main(a: float) -> void:
 	for i in p.done.size():
 		won += 1 if p.done[i] else 0
 		stars += 1 if p.bonus[i] else 0
-	text("CAMPAIGN  %d / 5    BONUS  %d / 5" % [won, stars], Vector2(x, vs.y - 58), GREY, 0.6 * a, 12)
+	text("CAMPAIGN  %d / %d    BONUS  %d / %d" % [won, p.done.size(), stars, p.done.size()], Vector2(x, vs.y - 58), GREY, 0.6 * a, 12)
 	var up = G.updater
 	var note := ""
 	match up.state:
@@ -571,7 +635,7 @@ func _draw_missions(a: float) -> void:
 		elif is_m and i == mission_sel:
 			draw_rect(Rect2(r.position.x, r.position.y, 3, r.size.y), _c(CYAN, 0.6 * a))
 		if is_m:
-			var open: bool = i < p.unlocked
+			var open: bool = p.is_open(i)
 			text("%d" % (i + 1), Vector2(x, y), AMBER if open else GREY, a * (1.0 if open else 0.35), 18)
 			text(it[1], Vector2(x + 30, y), WHITE if on else GREY, a * (1.0 if open else 0.35), 18)
 			var st := "LOCKED"
@@ -602,7 +666,7 @@ var _launch_rect := Rect2()
 func _mission_card(i: int, a: float) -> void:
 	var d: Dictionary = G.mission.LEVELS[i]
 	var p = G.profile
-	var open: bool = i < p.unlocked
+	var open: bool = p.is_open(i)
 	var cx := maxf(500.0, vs.x * 0.42)
 	var r := Rect2(cx, 70, minf(640.0, vs.x - cx - 50), vs.y - 150)
 	panel(r, a)
@@ -717,6 +781,39 @@ func _draw_settings(a: float) -> void:
 	_footer(a, "UP / DOWN  move      LEFT / RIGHT  change      ESC  back")
 
 
+func _draw_skirmish(a: float) -> void:
+	left_shade(620, a)
+	var x := 70.0
+	_title(x, 92, a, false)
+	text("SKIRMISH", Vector2(x, 140), AMBER, a, 15)
+	var y := 210.0
+	for i in items.size():
+		var it: Array = items[i]
+		var on := i == sel
+		var r := Rect2(x - 14, y - 26, 560, 38)
+		_rects.append(r)
+		if on:
+			draw_rect(r, Color(0.43, 0.88, 1.0, 0.08 * a))
+			draw_rect(Rect2(r.position.x, r.position.y, 3, r.size.y), _c(AMBER, a))
+		text(it[1], Vector2(x, y), (AMBER if it[0] == "sk_start" else WHITE) if on else GREY, a * (1.0 if on else 0.8), 17)
+		var v := _value(it[0])
+		if v != "":
+			var vx := x + 250
+			_arrows.append([Rect2(vx - 6, y - 20, 22, 26), Rect2(vx + 266, y - 20, 22, 26)])
+			text("<", Vector2(vx, y), AMBER if on else GREY, a, 17)
+			text(v, Vector2(vx + 142, y), WHITE if on else CYAN, a, 15, HORIZONTAL_ALIGNMENT_CENTER, 240)
+			text(">", Vector2(vx + 272, y), AMBER if on else GREY, a, 17)
+		else:
+			_arrows.append([])
+		y += 44 if it[0] != "sk_diff" else 64
+	var sk: Dictionary = G.mission.sk
+	var e: Array = G.mission.SK_ENEMY[sk["enemy"]]
+	var line := "%d destroyers, %d battleships%s%s." % [e[1].count(0), e[1].count(1), ", the carrier" if e[2] else "",
+		", and a second group on the flank" if e[3] else ""]
+	text(line, Vector2(x, y + 16), CYAN, 0.75 * a, 13)
+	_footer(a, "UP / DOWN  move      LEFT / RIGHT  change      ENTER  start      ESC  back")
+
+
 func _draw_pause(a: float) -> void:
 	draw_rect(Rect2(Vector2.ZERO, vs), Color(0, 0.01, 0.02, 0.55 * a))
 	left_shade(500, a)
@@ -725,7 +822,7 @@ func _draw_pause(a: float) -> void:
 	text("PAUSED", Vector2(x, 176), AMBER, a, 18)
 	var m = G.mission
 	if G.main.mode == "mission" and m.level >= 0:
-		text("MISSION %d   %s" % [m.level + 1, m.info()["name"]], Vector2(x, 200), GREY, 0.8 * a, 12)
+		text(m.title(), Vector2(x, 200), GREY, 0.8 * a, 12)
 		var y := 236.0
 		for o in m.objectives:
 			_objective_line(o, Vector2(x, y), a)
@@ -758,7 +855,7 @@ func _draw_result(a: float) -> void:
 	var x := 70.0
 	var won: bool = m.result == "win"
 	var last: bool = won and m.level == m.LEVELS.size() - 1
-	text("MISSION %d   %s" % [m.level + 1, m.info()["name"]], Vector2(x, 110), GREY, 0.85 * a, 14)
+	text(m.title(), Vector2(x, 110), GREY, 0.85 * a, 14)
 	spaced("CAMPAIGN COMPLETE" if last else ("MISSION COMPLETE" if won else "MISSION FAILED"), Vector2(x, 160),
 		GREEN if won else RED, a, 40, 5.0)
 	text(m.reason, Vector2(x, 192), WHITE, 0.9 * a, 15)
@@ -768,7 +865,7 @@ func _draw_result(a: float) -> void:
 		y += 22
 	y += 14
 	var rows := [["TIME", m.time_text(m.t)], ["ALIEN SHIPS DESTROYED", str(G.fleet.kills)], ["OUR SHIPS LOST", str(m.ship_lost_count())]]
-	if won and G.profile.best[m.level] > 0:
+	if won and m.is_campaign() and G.profile.best[m.level] > 0:
 		rows.append(["BEST TIME", m.time_text(G.profile.best[m.level])])
 	for row in rows:
 		text(row[0], Vector2(x, y), GREY, 0.8 * a, 12)

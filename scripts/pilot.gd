@@ -7,6 +7,8 @@ extends Node
 ## than 30 km from the enemy - A / D roll). Guns on the left button or SPACE, a Viper on the right button once the
 ## seeker has locked your target (F picks the next one). C switches between the cockpit and the chase view, R flies you
 ## home to land and rearm. If you are shot down you start again in the hangar.
+## In an Anvil (the heavy fighter, with a shield) F picks an alien warship instead: the right button fires a torpedo
+## once the seeker has it (a Shrike when the torpedoes are gone), and E drops bombs on a close pass.
 
 const HangarBuild = preload("res://scripts/hangar_build.gd")
 const PilotHud = preload("res://scripts/pilot_hud.gd")
@@ -28,10 +30,18 @@ var lock_t := 0
 var view := 1                           # 1 cockpit, 2 chase
 var _guns := false
 var _boost := false
+var ctype := 0                          # what you fly: 0 Kestrel, 1 Anvil
+var ship_tgt := -2                      # Anvil: the alien warship you have targeted (fleet index, -2 none)
+var downs := 0                          # times shot down (the missions count them)
+var landings := 0
 
 
-func begin() -> void:
+func begin(type: int = 0) -> void:
 	active = true
+	ctype = type
+	downs = 0
+	landings = 0
+	ship_tgt = -2
 	view = 1
 	layer = CanvasLayer.new()
 	layer.layer = 4
@@ -72,12 +82,12 @@ func _to_hangar() -> void:
 		craft.player = false
 	craft = null
 	for c in w.crafts:
-		if c.home == G.flag and c.type == w.KESTREL and c.state == "docked":
+		if c.home == G.flag and c.type == ctype and c.state == "docked":
 			craft = c
 			break
 	if craft == null:
 		craft = w.Craft.new()
-		craft.type = w.KESTREL
+		craft.type = ctype
 		craft.home = G.flag
 		w.crafts.append(craft)
 	w._arm(craft)
@@ -144,8 +154,10 @@ func step() -> void:
 			if craft.state == "dead":
 				stage = "down"
 				stage_t = 0
+				downs += 1
 				return
 			if craft.state == "docked":
+				landings += 1
 				G.main.say("Landed: rearmed and refuelled")
 				_to_hangar()
 				return
@@ -161,7 +173,10 @@ func step() -> void:
 					throttle = maxf(0.15, throttle - 0.01)
 				if _guns or Input.is_key_pressed(KEY_SPACE):
 					w._guns(craft, craft.p + craft.b.z * 600.0)
-				_seeker()
+				if ctype == w.ANVIL:
+					_ship_seeker()
+				else:
+					_seeker()
 		"down":
 			if stage_t == 1:
 				G.main.say("You were shot down - back to the hangar")
@@ -185,6 +200,38 @@ func _seeker() -> void:
 		lock_t += 1
 	else:
 		lock_t = 0
+
+
+## Anvil: the seeker holds an alien warship that stays in front of you, within torpedo range, for 0.75 s
+func _ship_seeker() -> void:
+	var f = G.fleet
+	var w = G.wing
+	if not f.target_ok(ship_tgt):
+		ship_tgt = _pick_ship(false)
+	if ship_tgt == -2:
+		lock_t = 0
+		return
+	var tp: Vector3 = f.target_pos(ship_tgt)
+	var d: float = tp.distance_to(craft.p) - f.target_len(ship_tgt) * 0.3
+	if d < w.TORP_RANGE and craft.b.z.angle_to(tp - craft.p) < 0.35:
+		lock_t += 1
+	else:
+		lock_t = 0
+
+
+## the alien warship nearest the middle of your view (or the one after the current one)
+func _pick_ship(next: bool) -> int:
+	var f = G.fleet
+	var list: Array = []
+	for i in range(-1, f.escorts.size()):
+		if f.target_ok(i) and f.target_pos(i).distance_to(craft.p) < 400000.0:
+			list.append(i)
+	if list.is_empty():
+		return -2
+	list.sort_custom(func(a, b): return craft.b.z.angle_to(f.target_pos(a) - craft.p) < craft.b.z.angle_to(f.target_pos(b) - craft.p))
+	if next and ship_tgt in list:
+		return list[(list.find(ship_tgt) + 1) % list.size()]
+	return list[0]
 
 
 ## the next Shard: the one nearest the middle of your view (or, with next, the one after the current target)
@@ -245,8 +292,14 @@ func handle(event: InputEvent) -> bool:
 				G.cam.pilot_view = view
 				return true
 			KEY_F:
-				tgt = _pick(true)
+				if ctype == G.wing.ANVIL:
+					ship_tgt = _pick_ship(true)
+				else:
+					tgt = _pick(true)
 				lock_t = 0
+				return true
+			KEY_E:
+				_bomb()
 				return true
 			KEY_R:
 				if stage == "fly" and craft.state == "fly":
@@ -264,6 +317,22 @@ func _missile() -> void:
 	var w = G.wing
 	if stage != "fly" or craft.state != "fly":
 		return
+	if ctype == w.ANVIL:
+		if not G.fleet.target_ok(ship_tgt):
+			G.main.say("No target: F picks an alien warship")
+		elif lock_t < 45:
+			G.main.say("No lock: keep the ship in front of you, within 40 km")
+		elif craft.torps > 0:
+			w._fire(craft, 3, null, ship_tgt)
+			craft.torps -= 1
+			lock_t = 20
+		elif craft.msl > 0:
+			w._fire(craft, 2, null, ship_tgt)
+			craft.msl -= 1
+			lock_t = 30
+		else:
+			G.main.say("Torpedoes and Shrikes gone: E for bombs, R to land and rearm")
+		return
 	if craft.msl <= 0:
 		G.main.say("No Vipers left: R to land and rearm")
 	elif lock_t < 45:
@@ -272,6 +341,23 @@ func _missile() -> void:
 		w._fire(craft, 1, tgt, -2)
 		craft.msl -= 1
 		lock_t = 0
+
+
+## Anvil: a bomb, when you are skimming the target's hull
+func _bomb() -> void:
+	var w = G.wing
+	if ctype != w.ANVIL or stage != "fly" or craft.state != "fly" or craft.msl_cd > 0:
+		return
+	if craft.bombs <= 0:
+		G.main.say("No bombs left: R to land and rearm")
+		return
+	var f = G.fleet
+	if not f.target_ok(ship_tgt) or f.target_pos(ship_tgt).distance_to(craft.p) - f.target_len(ship_tgt) * 0.36 > w.BOMB_RANGE * 1.5:
+		G.main.say("Too far for bombs: within 3 km of the target")
+		return
+	w._fire(craft, 4, null, ship_tgt)
+	craft.bombs -= 1
+	craft.msl_cd = 6
 
 
 ## after the camera has moved for the frame: put it in the cockpit or behind the fighter, and fill in the display
@@ -306,8 +392,15 @@ func _fill_hud() -> void:
 	hud.hull = clampf(craft.hull, 0.0, 1.0)
 	hud.shield = -1.0
 	var gun_ok: bool = craft.heat < 0.95
-	hud.weapons = [["CANNON", "%d%%" % roundi((1.0 - craft.heat) * 100) if gun_ok else "HOT", true],
-		["VIPER", craft.msl, false], ["LOCK", "YES" if lock_t >= 45 else ("..." if lock_t > 0 else "-"), false]]
+	var lk: String = "YES" if lock_t >= 45 else ("..." if lock_t > 0 else "-")
+	if ctype == w.ANVIL:
+		hud.shield = clampf(craft.shield / w.T[w.ANVIL]["shield"], 0.0, 1.0)
+		hud.hull = clampf(craft.hull / w.T[w.ANVIL]["hull"], 0.0, 1.0)
+		hud.weapons = [["GUNS", "%d%%" % roundi((1.0 - craft.heat) * 100) if gun_ok else "HOT", true],
+			["TORPEDO", craft.torps, false], ["SHRIKE", craft.msl, false], ["BOMBS  E", craft.bombs, false], ["LOCK", lk, false]]
+	else:
+		hud.weapons = [["CANNON", "%d%%" % roundi((1.0 - craft.heat) * 100) if gun_ok else "HOT", true],
+			["VIPER", craft.msl, false], ["LOCK", lk, false]]
 	var c := vp * 0.5
 	hud.fpm = Vector2.ZERO
 	if craft.v.length() > 0.2 and not cam.is_position_behind(craft.p + craft.v.normalized() * 2000.0):
@@ -327,16 +420,25 @@ func _fill_hud() -> void:
 		"down":
 			hud.objective = "SHOT DOWN"
 		_:
+			var mt: String = G.mission.pilot_text() if G.mission.running else ""
 			if craft.cruising:
 				hud.objective = "CRUISE DRIVE  -  %d KM/S" % roundi(craft.speed * 0.3)
 			elif craft.state == "home":
 				hud.objective = "AUTOPILOT: RETURNING TO LAND"
+			elif mt != "":
+				hud.objective = mt
+			elif G.main.mode == "flight":
+				hud.objective = "FREE FLIGHT  -  %s" % G.theatre.area_name(craft.p)
 			else:
 				hud.objective = "PROTECT THE FLEET  -  %d SHARDS IN THE BATTLE" % shards
 	var t: Array = []
 	if tgt != null and tgt.alive() and not cam.is_position_behind(tgt.p):
 		var col := 2 if lock_t >= 45 else 1
 		t.append([cam.unproject_position(tgt.p), 18.0 * ui, "SHARD", "%.1f KM" % (tgt.p.distance_to(craft.p) * 0.005), col])
+	var fl = G.fleet
+	if ctype == w.ANVIL and fl.target_ok(ship_tgt) and not cam.is_position_behind(fl.target_pos(ship_tgt)):
+		var tp: Vector3 = fl.target_pos(ship_tgt)
+		t.append([cam.unproject_position(tp), 30.0 * ui, fl.target_name(ship_tgt), "%.1f KM" % (tp.distance_to(craft.p) * 0.005), 2 if lock_t >= 45 else 1])
 	if G.flag.present and not cam.is_position_behind(G.flag.position) and G.flag.position.distance_to(craft.p) > 4000.0:
 		t.append([cam.unproject_position(G.flag.position), 26.0 * ui, "DAWNBREAKER", "%.0f KM" % (G.flag.position.distance_to(craft.p) * 0.005), 3])
 	hud.targets = t

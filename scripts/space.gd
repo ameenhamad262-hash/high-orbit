@@ -1,10 +1,20 @@
 extends Node3D
-## space.gd - the setting: the deep-space sky, the sun, the home world (with clouds, air and a moon) right below
-## the warship, and three more planets far away, one of them a gas giant with rings.
-## Units of 5 m, like everything else. The node tree is the old push/pop hierarchy: planet -> moon.
+## space.gd - the setting: the deep-space sky, the sun, the home world at its real size (6371 km, with clouds and
+## air) 800 km below the fleet, its moon, and three more planets far away, one of them a gas giant with rings.
+## Units of 5 m, like everything else. The home world is real geometry: the map (theatre.gd) spreads over a
+## thousand kilometres and the planet turns slowly underneath, as it does under a ship in orbit.
+## It is drawn shrunk by DRAW_K towards the camera (follow()): seen from the camera that looks exactly the same,
+## but its horizon (3300 km off) comes inside the camera's far clip, which must stay short for the fighter's cockpit
+## (a 1 cm near clip). Nothing of ours flies low enough to be hidden by the shrunk planet. The moon and the far
+## planets are too far to draw where they really are: they ride along with the camera at SKY_D, so they look
+## infinitely far away wherever the camera goes.
 
-const PLANET_POS := Vector3(0, -4800, 0)
-const PLANET_R := 3200.0
+const PLANET_R := 1274200.0                     # 6371 km
+const ORBIT_ALT := 160000.0                     # 800 km up: the fleet's orbit
+const PLANET_POS := Vector3(0, -PLANET_R - ORBIT_ALT, 0)
+const SPIN := 1.7e-5                            # radians per step: the ground drifts by at orbital speed (7.5 km/s)
+const DRAW_K := 4.0                             # the planet is drawn this many times smaller, towards the camera
+const SKY_D := 200000.0                         # how far the moon and the far planets are drawn
 const SUN_POS := Vector3(-18000, 12000, 24000)
 
 var env: Environment
@@ -16,6 +26,8 @@ var planet: MeshInstance3D
 var clouds: MeshInstance3D
 var moon_pivot: Node3D
 var bodies: Array = []
+var sky_bodies: Array = []                      # [node, offset from the camera]
+var earth_mat: ShaderMaterial
 var planet_spin := 0.0
 var cloud_spin := 0.0
 var moon_angle := 1.95
@@ -87,29 +99,32 @@ func build() -> void:
 	fill.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
 	add_child(fill)
 	fill.look_at_from_position(Vector3.ZERO, Vector3(0.1, 1, 0.05), Vector3.FORWARD)
-	# ---- the home world: ground, clouds, the glow of its air, and the moon going round it
+	# ---- the home world at its real size: ground and seas, clouds, and the glow of its air
 	planet_root = Node3D.new()
 	planet_root.position = PLANET_POS
+	planet_root.rotation = Vector3(0.35, 0.0, 1.25)  # the axis tipped over: below the fleet is about 20 degrees north
+	planet_root.scale = Vector3.ONE / DRAW_K
 	add_child(planet_root)
-	planet = _sphere(PLANET_R, 160, 80, _planet_mat(0, 3.0))
+	earth_mat = ShaderMaterial.new()
+	earth_mat.shader = load("res://shaders/earth.gdshader")
+	earth_mat.set_shader_parameter("sun_world", sd)
+	planet = _sphere(PLANET_R, 384, 192, earth_mat)
 	planet_root.add_child(planet)
 	var cm := ShaderMaterial.new()
-	cm.shader = load("res://shaders/clouds.gdshader")
-	clouds = _sphere(PLANET_R * 1.012, 128, 64, cm)
-	clouds.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cm.shader = load("res://shaders/clouds2.gdshader")
+	cm.set_shader_parameter("sun_world", sd)
+	clouds = _sphere(PLANET_R * 1.0035, 256, 128, cm)
 	planet_root.add_child(clouds)
 	var am := ShaderMaterial.new()
 	am.shader = load("res://shaders/atmosphere.gdshader")
 	am.set_shader_parameter("sun_world", sd)
-	var atmo := _sphere(PLANET_R * 1.045, 128, 64, am)
-	atmo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	planet_root.add_child(atmo)
+	am.set_shader_parameter("falloff", 7.0)
+	planet_root.add_child(_sphere(PLANET_R * 1.012, 256, 128, am))
+	# ---- the moon and three more planets, drawn far off and carried along with the camera
 	moon_pivot = Node3D.new()
-	planet_root.add_child(moon_pivot)
-	var moon := _sphere(900, 96, 48, _planet_mat(1, 7.0))
-	moon.position = Vector3(9500, 0, 0)
-	moon_pivot.add_child(moon)
-	# ---- three more planets far away
+	add_child(moon_pivot)
+	moon_pivot.add_child(_sphere(6000.0 * SKY_D / 900000.0, 96, 48, _planet_mat(1, 7.0)))
+	sky_bodies.append([moon_pivot, Vector3(0.55, 0.3, -0.78).normalized() * SKY_D])
 	_body(Vector3(14000, -1500, -16000), 2200, 2, 2.0, true)
 	_body(Vector3(-9000, 2200, -20000), 900, 3, 5.0, false)
 	_body(Vector3(24000, 3000, -4000), 650, 4, 6.0, false)
@@ -135,13 +150,16 @@ func _sphere(r: float, seg: int, rings: int, m: Material) -> MeshInstance3D:
 	mi.mesh = sm
 	mi.material_override = m
 	mi.layers = 2                                 # planets are on layer 2: only the sun and the fill light reach them
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
 
 
+## a far planet: pos and r are its old place and size (they set where it is in the sky and how big it looks)
 func _body(pos: Vector3, r: float, kind: int, sd: float, ringed: bool) -> void:
 	var root := Node3D.new()
-	root.position = pos
 	add_child(root)
+	r *= SKY_D / pos.length()
+	sky_bodies.append([root, pos.normalized() * SKY_D])
 	var mi := _sphere(r, 96, 48, _planet_mat(kind, sd))
 	root.add_child(mi)
 	bodies.append([mi, r])
@@ -175,17 +193,30 @@ func _ring_mesh(r0: float, r1: float, seg: int) -> ArrayMesh:
 
 
 func step() -> void:
-	planet_spin += 0.0006
-	cloud_spin += 0.0009
-	moon_angle += 0.0004
-	planet.rotation = Vector3(0, 0, -0.3)
-	planet.rotate_object_local(Vector3.UP, planet_spin)
-	clouds.rotation = Vector3(0, 0, -0.3)
-	clouds.rotate_object_local(Vector3.UP, cloud_spin)
-	moon_pivot.rotation = Vector3(0, moon_angle, 0)
-	moon_pivot.rotate_object_local(Vector3.FORWARD, 0.4)
+	planet_spin += SPIN
+	cloud_spin += SPIN * 1.15                    # the weather moves a little against the ground
+	planet.rotation = Vector3(0, planet_spin, 0)
+	clouds.rotation = Vector3(0, cloud_spin, 0)
+	earth_mat.set_shader_parameter("cloud_turn", planet_spin - cloud_spin)
+	moon_pivot.rotation = Vector3(0, G.tick * 0.00005, 0)
 	for b in bodies:
 		b[0].rotation = Vector3(0, G.tick * 0.0004 + b[1] * 0.001, 0)
+	follow()
+
+
+## the moon and the far planets keep their place in the sky wherever the camera is
+func follow() -> void:
+	if G.cam == null:
+		return
+	var c: Vector3 = G.cam.global_position
+	planet_root.position = c + (PLANET_POS - c) / DRAW_K
+	for b in sky_bodies:
+		b[0].position = c + b[1]
+
+
+## height above the ground, in units
+func altitude(p: Vector3) -> float:
+	return p.distance_to(PLANET_POS) - PLANET_R
 
 
 ## Q: 2 cinematic (everything), 1 high (no ambient occlusion, fewer shadow splits), 0 fast (no shadows, lighter glow)

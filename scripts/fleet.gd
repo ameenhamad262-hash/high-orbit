@@ -11,6 +11,11 @@ extends Node3D
 ## through a shield in a couple of seconds and cuts a glowing scar along the hull behind it.
 ##
 ## Targets: -1 = the carrier, 0.. = an escort. T picks the next one; the weapons go for the picked ship (or the nearest).
+## Subsystems: the carrier and the battleships have parts that can be knocked out once their shield is down - Y picks
+## one on the current target and the weapons aim at it. Hull hits near a part wear it down:
+##   carrier ...... BEAM HORN (no more beam), HANGAR BAYS (no more Shards), PLASMA BATTERIES (no more volleys),
+##                  SHIELD GENERATOR (the shield is gone for good)
+##   battleship ... PLASMA BATTERIES (it stops firing), ENGINES (it cannot move)
 ## The missions (mission.gd) choose what jumps in: start_fleet() takes the escorts' classes and whether the carrier
 ## comes, add_group() brings more ships in from any direction while the battle goes on, and the multipliers below make
 ## the fleet tougher or hit harder.
@@ -35,6 +40,9 @@ const CARRIER_GLOW := [[-110, 0, -772, 110, 120, 255, 215], [0, 0, -772, 120, 12
 	[140, -170, -380, 24, 150, 255, 230], [-140, -170, 150, 24, 150, 255, 230], [140, -170, 150, 24, 150, 255, 230],
 	[0, -100, 788, 60, 190, 255, 240], [-360, 0, 304, 60, 120, 230, 255], [360, 0, 304, 60, 120, 230, 255]]
 const BEAM_FROM := Vector3(0, 100, 800)         # the beam leaves the tip of the horn (carrier model space)
+const CARRIER_SUBS := [["BEAM HORN", Vector3(0, 90, 690)], ["HANGAR BAYS", Vector3(0, -50, 180)],
+	["PLASMA BATTERIES", Vector3(0, 60, -180)], ["SHIELD GENERATOR", Vector3(0, 110, -420)]]
+const SHIP_SUBS := [["PLASMA BATTERIES", 0.34], ["ENGINES", -0.46]]     # battleship: name, where along its length
 const BEAM_CHARGE := 110
 const BEAM_FIRE := 270
 
@@ -67,6 +75,8 @@ var dmg_mul := 1.0                               # how hard alien plasma and the
 var carrier_regen := 0.0                         # shield the carrier gets back per frame, 4 s after its last hit
 var _since_hit := 0
 var kills := 0                                   # alien ships destroyed (the mission's score)
+var carrier_subs := [100.0, 100.0, 100.0, 100.0] # its parts (CARRIER_SUBS): 0 = knocked out
+var sub_sel := -1                                # the part of the current target the weapons aim at (-1 the whole ship)
 var last_jump := 0                               # fleet_t when the last escort jumps in
 
 var carrier: Node3D
@@ -111,6 +121,9 @@ class Escort:
 	var leave_t := 0
 	var leave_fx = null
 	var leave_fx_t := -1
+	var subs: Array = []                         # battleships: their parts (SHIP_SUBS), 0 = knocked out
+	var post := Vector3.ZERO                     # a place it is attacking (a station): it stays by it ...
+	var post_on := false                         # ... and only turns on our ships that come within 225 km of it
 	var node: Node3D
 	var shield_mi: MeshInstance3D
 	var shield_mat: ShaderMaterial
@@ -136,6 +149,8 @@ class Escort:
 		pos = start
 		yaw = gy
 		bolt_timer = 200 + n * 23
+		if k == 1:
+			subs = [100.0, 100.0]
 		orbit_a = n * TAU / 5.0 + 0.6
 		orbit_r = 2800.0 + (n % 8) * 180.0
 		orbit_h = 400.0 - (n % 8) * 200.0
@@ -185,8 +200,12 @@ class Escort:
 		if retarget <= 0 or not fleet.target_live(tgt):
 			tgt = fleet.pick_target(pos)
 			retarget = randi_range(150, 300)
+		if post_on and tgt != null and tgt.position.distance_to(post) > 45000.0:
+			tgt = null
 		if tgt != null:
 			orbit_c = tgt.position
+		elif post_on:
+			orbit_c = post
 		if leaving:                               # jumping away after the carrier died
 			leave_t += 1
 			if leave_t >= 0:
@@ -214,12 +233,18 @@ class Escort:
 			want = want.normalized() * minf(11.0, d * 0.02 + 2.0)
 			vel = vel.lerp(want, 0.03)
 			pos += vel
-		else:                                     # battleships hold their station
+		elif kind == 1 and subs[1] <= 0.0:           # engines knocked out: it drifts to a stop
+			vel *= 0.97
+			pos += vel
+		elif t > 240 and (tgt != null or post_on) and pos.distance_to(orbit_c) > 15000.0:     # battleships close in when what they attack is out of reach
+			vel = vel.lerp((orbit_c - pos).normalized() * 5.0, 0.01)
+			pos += vel
+		else:                                     # ... and otherwise hold their station
 			vel *= 0.9
 			pos += vel
 		var face: float = atan2(vel.x, vel.z) if vel.length() > 1.5 else atan2(orbit_c.x - pos.x, orbit_c.z - pos.z)
 		yaw = lerp_angle(yaw, face, 0.03)
-		if t > 200 and tgt != null and pos.distance_to(tgt.position) < 18000.0:    # plasma at the ship it attacks
+		if t > 200 and tgt != null and pos.distance_to(tgt.position) < 18000.0 and (kind == 0 or subs[0] > 0.0):    # plasma at the ship it attacks
 			bolt_timer -= 1
 			if bolt_timer <= 0:
 				var nose := pos + Vector3(sin(yaw), 0, cos(yaw)) * len * 0.5
@@ -464,6 +489,7 @@ func step() -> void:
 			enemy_alive = true
 			enemy_shield = 100.0
 			enemy_hull = 100.0
+			carrier_subs = [100.0, 100.0, 100.0, 100.0]
 			boom_t = -1
 			bolt_timer = 240
 			beam_cool = 540
@@ -486,14 +512,18 @@ func step() -> void:
 			G.main.say("The alien fleet is retreating!")
 	# the carrier fires volleys of heavy plasma, and every few seconds its beam
 	_since_hit += 1
-	if enemy_alive and carrier_regen > 0.0 and _since_hit > 240 and enemy_shield < 100.0:
+	if enemy_alive and carrier_regen > 0.0 and _since_hit > 240 and enemy_shield < 100.0 and carrier_subs[3] > 0.0:
 		enemy_shield = minf(100.0, enemy_shield + carrier_regen)
 	if enemy_alive and enemy_t >= 300:
 		bolt_timer -= 1
 		if bolt_timer <= 0:
-			launch_volley()
+			if carrier_subs[2] > 0.0:
+				launch_volley()
 			bolt_timer = randi_range(170, 250)
-		_beam_step()
+		if carrier_subs[0] > 0.0:
+			_beam_step()
+		elif beam_t >= 0:
+			_beam_end()
 	elif beam_t >= 0:
 		beam_t = -1
 	if boom_t == 22 or boom_t == 48 or boom_t == 78:            # more explosions after the carrier dies
@@ -704,13 +734,15 @@ func glow(fx) -> void:
 
 
 # ================================================================= damage
-func hurt_enemy(shield_dmg: float, hull_dmg: float) -> void:
+func hurt_enemy(shield_dmg: float, hull_dmg: float, at: Vector3 = Vector3.INF) -> void:
 	if not enemy_alive:
 		return
 	_since_hit = 0
 	if enemy_shield > 0.0:
 		enemy_shield = maxf(0.0, enemy_shield - shield_dmg)
 	else:
+		if at != Vector3.INF:
+			_hit_parts(-1, at, hull_dmg)
 		enemy_hull = maxf(0.0, enemy_hull - hull_dmg / carrier_armor)
 		if enemy_hull <= 0.0:
 			kill_pending = true
@@ -747,6 +779,7 @@ func escort_strike(i: int, at: Vector3, shield_dmg: float, hull_dmg: float) -> v
 		if e.shield <= 0.0:
 			G.main.say(target_name(i) + ": shield down")
 	else:
+		_hit_parts(i, at, hull_dmg)
 		e.hull -= hull_dmg
 		G.fx.blast(at, 90, 28, Color8(255, 190, 110))
 		G.sfx.play_at("boom_s", at)
@@ -767,6 +800,78 @@ func escort_damage(i: int, shield_dmg: float, hull_dmg: float) -> void:
 			e.destroy(i, self)
 
 
+# ================================================================= subsystems
+func part_names(i: int) -> Array:
+	if i == -1:
+		return CARRIER_SUBS.map(func(s): return s[0])
+	if i >= 0 and i < escorts.size() and escorts[i].kind == 1:
+		return SHIP_SUBS.map(func(s): return s[0])
+	return []
+
+
+func part_hp(i: int) -> Array:
+	if i == -1:
+		return carrier_subs
+	if i >= 0 and i < escorts.size():
+		return escorts[i].subs
+	return []
+
+
+## where part k of ship i is, in the world
+func part_point(i: int, k: int) -> Vector3:
+	if i == -1:
+		return carrier_point(CARRIER_SUBS[k][1])
+	var e = escorts[i]
+	return e.pos + Vector3(sin(e.yaw), 0, cos(e.yaw)) * e.len * SHIP_SUBS[k][1] + Vector3(0, e.len * 0.04, 0)
+
+
+## a hull hit at `at` wears down the parts of ship i close to it (they go much faster than the hull)
+func _hit_parts(i: int, at: Vector3, dmg: float) -> void:
+	var hp: Array = part_hp(i)
+	var reach: float = 520.0 if i == -1 else escorts[i].len * 0.22
+	for k in hp.size():
+		if hp[k] <= 0.0:
+			continue
+		var d: float = at.distance_to(part_point(i, k))
+		if d < reach:
+			hp[k] = maxf(0.0, hp[k] - dmg * 4.0 * (1.0 - 0.6 * d / reach))
+			if hp[k] <= 0.0:
+				_part_lost(i, k)
+
+
+func _part_lost(i: int, k: int) -> void:
+	var p := part_point(i, k)
+	G.fx.blast(p, 520 if i == -1 else 260, 60, Color8(255, 200, 120))
+	G.fx.shards(p, 30, 5.0, 1.4)
+	G.sfx.play_at("boom_m", p, 2.0, 0.9)
+	G.main.say("%s: %s knocked out" % [target_name(i), part_names(i)[k].to_lower()])
+	if i == -1 and k == 3:                       # the shield generator: the shield is gone for good
+		enemy_shield = 0.0
+		carrier_regen = 0.0
+	if i == tgt_sel and k == sub_sel:
+		sub_sel = -1
+
+
+## Y: the next part of the current target still working (then back to the whole ship)
+func next_part() -> void:
+	var cur := current_target()
+	var hp: Array = part_hp(cur)
+	if hp.is_empty():
+		sub_sel = -1
+		G.main.say("No parts to pick on " + (target_name(cur) if cur != -2 else "this target"))
+		return
+	for k in range(1, hp.size() + 2):
+		var j := sub_sel + k
+		if j >= hp.size():
+			sub_sel = -1
+			G.main.say("Target: the whole of " + target_name(cur))
+			return
+		if hp[j] > 0.0:
+			sub_sel = j
+			G.main.say("Target: %s, %s" % [target_name(cur), part_names(cur)[j].to_lower()])
+			return
+
+
 # ================================================================= targets
 func target_ok(i: int) -> bool:
 	if i == -1:
@@ -778,6 +883,10 @@ func target_ok(i: int) -> bool:
 
 
 func target_pos(i: int) -> Vector3:
+	if i == tgt_sel and sub_sel >= 0:            # aiming at a part of it
+		var hp: Array = part_hp(i)
+		if sub_sel < hp.size() and hp[sub_sel] > 0.0:
+			return part_point(i, sub_sel)
 	return enemy_pos() if i == -1 else escorts[i].pos
 
 
@@ -821,6 +930,7 @@ func next_target() -> void:                      # T
 		var i := ((tgt_sel + 1 + k) % n) - 1
 		if target_ok(i):
 			tgt_sel = i
+			sub_sel = -1
 			G.main.say("Target: " + target_name(i))
 			return
 	G.main.say("No targets")
@@ -885,6 +995,8 @@ func reset() -> void:
 	_since_hit = 0
 	kills = 0
 	last_jump = 0
+	carrier_subs = [100.0, 100.0, 100.0, 100.0]
+	sub_sel = -1
 	enemy_start = Vector3(26000, -900, -9000)
 	enemy_rest = Vector3(12000, 400, -3000)
 	clear_escorts()

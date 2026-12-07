@@ -20,7 +20,7 @@ var override_pose = null                    # [eye, target] for test pictures
 func _ready() -> void:
 	fov = 60.0
 	near = 2.0
-	far = 250000.0
+	far = 250000.0                               # (the planet is drawn at a quarter scale: see space.gd)
 	current = true
 
 

@@ -111,10 +111,15 @@ func _ready() -> void:
 	G.dd_proto.present = false
 	G.support.build()
 	G.fleet.build()
+	G.theatre = preload("res://scripts/theatre.gd").new()
+	add_child(G.theatre)
+	G.theatre.build()
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	G.hud = Hud.new()
 	layer.add_child(G.hud)
+	G.mapview = preload("res://scripts/map_view.gd").new()
+	layer.add_child(G.mapview)
 	var menu_layer := CanvasLayer.new()
 	menu_layer.layer = 5
 	add_child(menu_layer)
@@ -152,6 +157,7 @@ func step() -> void:
 	for sh in G.ships:
 		sh.step()
 	G.support.step()
+	G.theatre.step()
 	G.combat.step()
 	G.pilot.step()
 	G.wing.step()
@@ -159,11 +165,13 @@ func step() -> void:
 	G.fx.step()
 	G.cam.step()
 	G.pilot.render()
+	G.space.follow()
 	G.sfx.step()
 
 
 ## moves the nodes to the game state and rebuilds the glows (also while the clock is stopped)
 func render_sync() -> void:
+	G.space.follow()
 	for sh in G.ships:
 		sh.sync_visuals()
 	G.fleet.sync()
@@ -175,6 +183,7 @@ func render_sync() -> void:
 		sh.glow(fx)
 	G.fleet.glow(fx)
 	G.support.glow(fx)
+	G.theatre.glow(fx)
 	G.combat.draw(fx)
 	G.wing.draw(fx)
 	fx.draw_effects()
@@ -282,14 +291,25 @@ func start_free() -> void:
 
 
 ## FLY A FIGHTER: the battle with the flagship already here, and you in her hangar
-func start_pilot() -> void:
+func start_pilot(type: int = 0) -> void:
 	start_free()
 	G.support.call_in(true)
 	G.fleet.start_fleet()
-	G.pilot.begin()
+	G.pilot.begin(type)
 
 
-func start_mission(i: int) -> void:
+## FREE FLIGHT: no enemy anywhere; launch from the Dawnbreaker and fly the map (TAB) on the cruise drive
+func start_flight(type: int = 0) -> void:
+	start_free()
+	mode = "flight"
+	G.wing.aliens_launch = false
+	G.support.call_in(true)
+	G.pilot.begin(type)
+	say("Free flight: TAB for the map. SHIFT far from the enemy is the cruise drive, 10 km/s")
+
+
+## a mission (from checkpoint cp), or a skirmish (i = mission.SKIRMISH: the last one set up)
+func start_mission(i: int, cp: int = 0) -> void:
 	G.mission.stop()
 	reset_all()
 	mode = "mission"
@@ -297,7 +317,15 @@ func start_mission(i: int) -> void:
 	last_level = i
 	paused = false
 	G.menu.close()
-	G.mission.start(i)
+	if i == G.mission.SKIRMISH:
+		G.mission.start_skirmish(G.mission.sk)
+	else:
+		G.mission.start(i, cp)
+
+
+func start_skirmish(cfg: Dictionary) -> void:
+	G.mission.sk = cfg.duplicate()
+	start_mission(G.mission.SKIRMISH)
 
 
 # ================================================================= commands
@@ -391,6 +419,7 @@ func reset_all() -> void:
 	G.meridian.controlled = true
 	G.space.set_ship_scale(1.0)
 	G.combat.reset()
+	G.theatre.reset()
 	G.wing.reset()
 	G.fx.reset()
 	G.cam.director = false
@@ -548,6 +577,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_C:
 				G.cam.next_shot()
 				action("camera")
+			KEY_Y:
+				G.fleet.next_part()
+				action("part")
+			KEY_TAB:
+				G.mapview.toggle()
+				action("map")
 			KEY_K:
 				G.sfx.toggle()
 			KEY_EQUAL, KEY_KP_ADD, KEY_PLUS:
@@ -589,7 +624,7 @@ func _notification(what: int) -> void:
 		if G.combat != null:
 			G.combat.guns_hot = false
 			G.combat.broadside_hot = false
-		if (mode == "mission" or mode == "free") and G.menu != null and not G.menu.visible and not _test.has("shot"):
+		if mode in ["mission", "free", "flight"] and G.menu != null and not G.menu.visible and not _test.has("shot"):
 			G.menu.open_pause()                          # and the game pauses
 	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
 		if G.profile != null:

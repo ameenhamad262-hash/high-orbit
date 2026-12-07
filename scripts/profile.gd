@@ -4,7 +4,8 @@ extends RefCounted
 ## (on Windows: %APPDATA%/Godot/app_userdata/High Orbit/high_orbit.cfg).
 
 const PATH := "user://high_orbit.cfg"
-const LEVELS := 5
+const LEVELS := 8
+const OLD_TO_NEW := [0, 1, 2, 3, 7]     # a v1.0 save had five missions: LAST LIGHT is now the eighth
 
 var unlocked := 1                       # how many missions can be played (the first is always open)
 var done: Array = []                    # mission won?
@@ -30,11 +31,15 @@ func load_file() -> void:
 	var cf := ConfigFile.new()
 	if cf.load(PATH) != OK:
 		return
+	var saved := int(cf.get_value("campaign", "levels", 5))
 	unlocked = clampi(int(cf.get_value("campaign", "unlocked", 1)), 1, LEVELS)
-	for i in LEVELS:
-		done[i] = bool(cf.get_value("campaign", "done_%d" % i, false))
-		bonus[i] = bool(cf.get_value("campaign", "bonus_%d" % i, false))
-		best[i] = int(cf.get_value("campaign", "best_%d" % i, 0))
+	for i in mini(saved, LEVELS):
+		var j: int = OLD_TO_NEW[i] if saved == 5 else i
+		done[j] = bool(cf.get_value("campaign", "done_%d" % i, false))
+		bonus[j] = bool(cf.get_value("campaign", "bonus_%d" % i, false))
+		best[j] = int(cf.get_value("campaign", "best_%d" % i, 0))
+	if saved == 5:
+		unlocked = mini(unlocked, 5)            # the new missions open in turn after HUNTER-KILLER
 	quality = clampi(int(cf.get_value("settings", "quality", 2)), 0, 2)
 	hud_mul = clampf(float(cf.get_value("settings", "hud_mul", 1.0)), 0.6, 2.2)
 	volume = clampf(float(cf.get_value("settings", "volume", 0.8)), 0.0, 1.0)
@@ -45,6 +50,7 @@ func load_file() -> void:
 
 func save_file() -> void:
 	var cf := ConfigFile.new()
+	cf.set_value("campaign", "levels", LEVELS)
 	cf.set_value("campaign", "unlocked", unlocked)
 	for i in LEVELS:
 		cf.set_value("campaign", "done_%d" % i, done[i])
@@ -75,6 +81,11 @@ func next_mission() -> int:
 		if not done[i]:
 			return mini(i, unlocked - 1)
 	return LEVELS - 1
+
+
+## can mission i be played?
+func is_open(i: int) -> bool:
+	return i < unlocked or done[i]
 
 
 func started() -> bool:

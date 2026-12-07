@@ -238,14 +238,31 @@ class Ally:
 			position = np
 		else:
 			var goal: Vector3 = position
+			var cap := 18.0
+			var look := INF
 			if flag.present and flag.alive:
 				goal = flag.position + Basis(Vector3.UP, flag.yaw) * slot
+			# the destroyers - the fastest ships in the fleet - go out ahead to meet an enemy coming at the flagship,
+			# and stand off between it and her; the cruisers keep their station on her flanks
+			if kind == 1 and hull > 35.0 and flag.present and flag.alive:
+				var ti: int = sup.nearest_alien(flag.position)
+				if ti != -2:
+					var tp: Vector3 = G.fleet.target_pos(ti)
+					var dd: float = tp.distance_to(flag.position)
+					if dd < 70000.0 and dd > 9000.0:
+						var toward: Vector3 = (flag.position - tp).normalized()
+						var side := Vector3(-toward.z, 0, toward.x)
+						goal = tp + toward * (6500.0 + absf(slot.x) * 0.6) + side * slot.x * 0.9 + Vector3(0, slot.y, 0)
+						cap = 24.0
+						look = atan2(tp.x - position.x, tp.z - position.z)
 			var want: Vector3 = (goal - position) * 0.02
-			if want.length() > 18.0:
-				want = want.normalized() * 18.0
+			if want.length() > cap:
+				want = want.normalized() * cap
 			vel = vel.lerp(want, 0.05)
 			position += vel
 			var face: float = atan2(vel.x, vel.z) if vel.length() > 3.0 else (flag.yaw if flag.present else yaw)
+			if look != INF and vel.length() < 6.0:
+				face = look
 			yaw = lerp_angle(yaw, face, 0.02)
 		_fight(sup)
 

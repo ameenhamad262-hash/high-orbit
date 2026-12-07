@@ -119,6 +119,9 @@ func _draw() -> void:
 		return
 	var top := letter + 12.0
 	var bot := sz.y - letter - 12.0
+	if G.mapview != null and G.mapview.open:          # the tactical map covers the display: only the messages show
+		_messages(bot)
+		return
 	_crafts()
 	_allies()
 	_target()
@@ -287,6 +290,23 @@ func _target() -> void:
 		htext("%.1f KM%s" % [dkm, "   IN GUN RANGE" if in_range else ""], Vector2(s.x, s.y + half + 18), AMBER if in_range else RED, 230, 12, HORIZONTAL_ALIGNMENT_CENTER)
 		hbar(s.x - 50, s.y - half - 16, 100, 5, sh, CYAN)
 		hbar(s.x - 50, s.y - half - 9, 100, 5, hu, AMBER)
+		var names: Array = f.part_names(cur)
+		var hp: Array = f.part_hp(cur)
+		var py := s.y + half + 34
+		for pk in names.size():                   # its parts (Y picks one)
+			var dead: bool = hp[pk] <= 0.0
+			var pick: bool = pk == f.sub_sel
+			var col := GREY if dead else (AMBER if pick else RED)
+			htext(("> " if pick else "") + names[pk] + ("   OUT" if dead else ""), Vector2(s.x - 60, py), col, 230 if pick else 170, 10)
+			if not dead:
+				hbar(s.x + 70, py - 7, 44, 5, hp[pk] / 100.0, col)
+			py += 13
+		if not names.is_empty():
+			htext("Y  PICK A PART", Vector2(s.x - 60, py + 2), GREY, 140, 9)
+		if f.sub_sel >= 0 and f.sub_sel < hp.size() and hp[f.sub_sel] > 0.0:      # a small ring on the part we aim at
+			var ps := to_screen(f.part_point(cur, f.sub_sel))
+			if ps.z > 1.0:
+				draw_arc(Vector2(ps.x, ps.y), 10.0, 0, TAU, 20, _c(AMBER, 230), 1.4, true)
 	else:                                         # off screen: an arrow at the edge points the way
 		var cam: Camera3D = G.cam
 		var e := cam.global_transform.affine_inverse() * ep
@@ -367,7 +387,10 @@ func _speed_block(x: float, yb: float) -> void:
 	htext("THROTTLE", Vector2(x, y + 9), GREY, 190, 11)
 	hbar(x + 78, y, 130, 10, (war.speed + 4.0) / 20.0, CYAN)
 	htext("%.2f KM/S%s" % [kms, "  REV" if war.speed < -0.05 else ""], Vector2(x, y + 34), CYAN, 255, 17)
-	htext("ALTITUDE  %.1f KM" % alt, Vector2(x, y + 50), GREY, 200, 11)
+	htext("ALTITUDE  %.1f KM   %s" % [alt, G.theatre.area_name(war.position)], Vector2(x, y + 50), GREY, 200, 11)
+	var sp: float = G.theatre.spool()
+	if sp >= 0.0:
+		htext("JUMP DRIVE  %d%%  >  %s" % [roundi(sp * 100.0), G.theatre.ZONES[G.theatre.jump_i]["name"]], Vector2(x, y - 48), AMBER, 255, 13)
 	htext("HEADING   %03d DEG" % (roundi(hdg) % 360), Vector2(x, y + 64), GREY, 200, 11)
 
 
@@ -490,7 +513,7 @@ func _mission_block(x: float, y: float) -> void:
 	var m = G.mission
 	if m.level < 0:
 		return
-	htext("MISSION %d  /  %s" % [m.level + 1, m.info()["name"]], Vector2(x, y), AMBER, 230, 11)
+	htext(m.title(), Vector2(x, y), AMBER, 230, 11)
 	y += 18
 	for o in m.objectives:
 		var st: int = o["state"]

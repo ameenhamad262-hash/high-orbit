@@ -1,21 +1,34 @@
 extends Node
-## mission.gd - the campaign: five missions, each a short script running on top of the battle.
+## mission.gd - the campaign: eight missions, each a short script running on top of the battle, and skirmishes.
 ##
 ##   1 FIRST WATCH ... training: fly the Meridian and try every weapon, one step at a time, on two alien scouts
 ##   2 PICKET LINE ... the Meridian alone against three attack waves, each from a different direction
 ##   3 HOLD THE LINE . the main alien fleet and its carrier: hold out, call the support fleet, take the Dawnbreaker
 ##   4 HUNTER-KILLER . the Dawnbreaker and her escorts hunt two alien battle groups
-##   5 LAST LIGHT .... a tougher carrier, and a second group jumping in behind the fleet
+##   5 SHARD STORM ... in a Kestrel: break up the Shard waves going for the Dawnbreaker over the shipyard
+##   6 HAMMERFALL .... in an Anvil: cruise 260 km to Talon Relay and torpedo the destroyers cutting into it
+##   7 LONG NIGHT .... the relay, then the shipyard: jump the fleet across the map to wherever the aliens strike
+##   8 LAST LIGHT .... a tougher carrier, and a second group jumping in behind the fleet
+##
+## Checkpoints: most missions save one or two as they go. When a mission is lost the result screen offers to start
+## again from the last one (the battle is set up afresh at that point, the ships repaired).
+## A skirmish (menu.gd) is a battle set up by the player: the fleet, the enemy, where, how hard.
 ##
 ## Every mission has objectives (shown on the display, ticked off as they are done), one bonus objective, and a way
 ## to lose it. When it ends, the result screen comes up (menu.gd) and the campaign is saved (profile.gd).
 ## The training mission is a tutorial: each step shows what to press and waits until the player has done it.
 
 const RESULT_DELAY := 200                       # frames from the end of a mission to the result screen
+const SKIRMISH := 100                           # level number of a skirmish
+const SK_ENEMY := [                             # skirmish enemies: name, escorts, carrier, a second group later
+	["SCOUTS", [0, 0, 0], false, false], ["RAIDERS", [0, 0, 0, 0, 1], false, false],
+	["BATTLE GROUP", [0, 0, 0, 0, 1, 1], false, false], ["MAIN FLEET", [0, 0, 0, 0, 0, 1, 1, 1], true, false],
+	["TWO BATTLE GROUPS", [0, 0, 0, 0, 1, 1], false, true],
+]
 
 const LEVELS := [
 	{
-		"name": "FIRST WATCH", "kind": "TRAINING", "ship": "ESV MERIDIAN",
+		"id": "training", "name": "FIRST WATCH", "kind": "TRAINING", "ship": "ESV MERIDIAN",
 		"where": "HIGH ORBIT  /  0600 SHIP TIME",
 		"brief": "Captain, ESV MERIDIAN is yours. Before the alien fleet finds us, take her through her paces: engines, helm, sensors and every weapon she carries. Two alien scouts have been shadowing the outer moons - when you are ready, we will bring them to you.",
 		"goals": ["Learn to fly the Meridian", "Learn her weapons", "Destroy the alien scouts"],
@@ -23,7 +36,7 @@ const LEVELS := [
 		"tip": "Every step waits for you. ENTER skips a step you already know.",
 	},
 	{
-		"name": "PICKET LINE", "kind": "DEFENCE", "ship": "ESV MERIDIAN",
+		"id": "picket", "name": "PICKET LINE", "kind": "DEFENCE", "ship": "ESV MERIDIAN",
 		"where": "HIGH ORBIT  /  1340 SHIP TIME",
 		"brief": "Alien raiders are probing the orbital picket. Three attack waves are inbound, each from a different bearing. The Meridian holds this line alone - the fleet is still a day out.",
 		"goals": ["Destroy three attack waves", "Do not lose the Meridian"],
@@ -31,7 +44,7 @@ const LEVELS := [
 		"tip": "T picks the next target. P opens every pod at once - save it for a group.",
 	},
 	{
-		"name": "HOLD THE LINE", "kind": "LAST STAND", "ship": "ESV MERIDIAN  /  ESV DAWNBREAKER",
+		"id": "hold", "name": "HOLD THE LINE", "kind": "LAST STAND", "ship": "ESV MERIDIAN  /  ESV DAWNBREAKER",
 		"where": "HIGH ORBIT  /  2210 SHIP TIME",
 		"brief": "This is it. The main alien fleet - destroyers, battleships and a 15 km carrier - is jumping into orbit. The Meridian cannot win this fight alone. Hold on until the support fleet's slipspace window opens, call them in, and take command of the supercarrier DAWNBREAKER.",
 		"goals": ["Hold out until the slipspace window opens", "Call the support fleet  [U]", "Destroy the alien carrier"],
@@ -39,7 +52,7 @@ const LEVELS := [
 		"tip": "The carrier's beam burns through any shield. When the warning sounds, keep moving.",
 	},
 	{
-		"name": "HUNTER-KILLER", "kind": "STRIKE", "ship": "ESV DAWNBREAKER",
+		"id": "hunter", "name": "HUNTER-KILLER", "kind": "STRIKE", "ship": "ESV DAWNBREAKER",
 		"where": "OUTER MOONS  /  0420 SHIP TIME",
 		"brief": "The carrier is dead, but two alien battle groups are regrouping behind the moons. Take the Dawnbreaker and her escorts and hunt them down before they can join up. Your escorts cannot be replaced - bring them home.",
 		"goals": ["Destroy battle group ALPHA", "Destroy battle group BRAVO", "Do not lose the Dawnbreaker"],
@@ -47,7 +60,31 @@ const LEVELS := [
 		"tip": "The Dawnbreaker's main gun charges for over two seconds - lead a moving target.",
 	},
 	{
-		"name": "LAST LIGHT", "kind": "FINAL BATTLE", "ship": "ESV DAWNBREAKER",
+		"id": "storm", "name": "SHARD STORM", "kind": "FIGHTER", "ship": "KESTREL  /  VF-11 DAWN TALONS", "pilot": 0,
+		"where": "ANCHORAGE  /  1910 SHIP TIME",
+		"brief": "The battle groups are gone, but an alien strike force has slipped past the picket and is throwing everything it has at the shipyard. The Dawnbreaker is covering Anchorage. Get your Kestrel off the catapult and break up the Shard waves before they reach her.",
+		"goals": ["Launch from the Dawnbreaker", "Shoot down 12 Shards", "Keep the Dawnbreaker alive"],
+		"bonus": "Do not get shot down",
+		"tip": "Mouse to steer, left button guns, right button a Viper once the seeker locks. F picks the next target.",
+	},
+	{
+		"id": "hammer", "name": "HAMMERFALL", "kind": "FIGHTER STRIKE", "ship": "ANVIL  /  VA-27 HAMMERFALL", "pilot": 1,
+		"where": "TALON RELAY  /  0240 SHIP TIME",
+		"brief": "Three alien destroyers are cutting into Talon Relay, 260 km from the Dawnbreaker - out of reach of her guns. Take an Anvil and three wingmen, cruise in, and put your torpedoes into them before the relay goes silent.",
+		"goals": ["Cruise to Talon Relay", "Destroy the three destroyers", "Save the relay"],
+		"bonus": "Land back aboard the Dawnbreaker",
+		"tip": "SHIFT is the cruise drive. F picks a ship, the right button fires a torpedo once locked, E drops bombs on a close pass, R flies you home.",
+	},
+	{
+		"id": "night", "name": "LONG NIGHT", "kind": "FLEET ACTION", "ship": "ESV DAWNBREAKER",
+		"where": "HIGH ORBIT  /  2300 SHIP TIME",
+		"brief": "The aliens have learned to strike where the fleet is not. Talon Relay first, then the shipyard: 440 km apart. Use the map and the jump drive to be where they are, and hold both.",
+		"goals": ["Save Talon Relay", "Save Anchorage", "Do not lose the Dawnbreaker"],
+		"bonus": "Lose no more than two escorts",
+		"tip": "TAB opens the map. Pick a place with 1 - 5 and press J: the drive needs four seconds and no alien warships within 150 km.",
+	},
+	{
+		"id": "last", "name": "LAST LIGHT", "kind": "FINAL BATTLE", "ship": "ESV DAWNBREAKER",
 		"where": "HIGH ORBIT  /  DAWN",
 		"brief": "A second carrier, heavier than the first, leads everything the aliens have left. This is humanity's last stand. Break the carrier and the invasion breaks with it.",
 		"goals": ["Destroy the alien carrier", "Beat off the flanking attack", "Do not lose the Dawnbreaker"],
@@ -96,12 +133,23 @@ var _climbed := 0
 var wave := 0
 var allies_lost := 0
 var _scouts_due := -1
+var checkpoint := 0                             # the last checkpoint reached (0 none)
+var cp_start := 0                               # the checkpoint this run started from
+var site_hp := [100.0, 100.0]                   # the relay and the shipyard (LONG NIGHT, HAMMERFALL)
+var sk := {"ship": 1, "enemy": 2, "fighters": true, "where": -1, "diff": 1}   # the skirmish being played
+var _cp_done := false
 
 
 # ================================================================= starting and ending
-func start(i: int) -> void:
+func start(i: int, cp: int = 0) -> void:
 	G.wing.aliens_launch = i > 0                  # no alien fighters in the training mission
+	if i != level:
+		checkpoint = 0
 	level = i
+	cp_start = cp
+	checkpoint = cp
+	site_hp = [100.0, 100.0]
+	_cp_done = false
 	running = true
 	t = 0
 	phase = 0
@@ -122,29 +170,71 @@ func start(i: int) -> void:
 	for g in d["goals"]:
 		objectives.append({"text": g, "state": 0, "bonus": false})
 	objectives.append({"text": d["bonus"], "state": 0, "bonus": true})
-	show_banner("MISSION %d   %s" % [i + 1, d["name"]], d["where"])
+	show_banner("MISSION %d   %s" % [i + 1, d["name"]], d["where"] + ("      FROM CHECKPOINT %d" % cp if cp > 0 else ""))
 	var f = G.fleet
-	match i:
-		0:
+	match d["id"]:
+		"training":
 			f.dmg_mul = 0.35
 			f.escort_mul = 2.2
 			f.enemy_start = Vector3(21000, -600, -7000)
 			f.enemy_rest = Vector3(8000, 400, -2400)
-			_tut_go(0)
-		1:
+			_tut_go(5 if cp > 0 else 0)
+		"picket":
 			f.dmg_mul = 0.85
 			f.escort_mul = 1.15
-		2:
+			if cp > 0:
+				wave = cp
+				phase = 2
+				phase_t = 300
+		"hold":
 			f.dmg_mul = 0.9
 			f.carrier_armor = 1.4
-		3:
+			if cp > 0:                                # the support fleet is already called, the carrier coming
+				f.start_fleet()
+				G.support.call_in()
+				G.cam.director = true
+				phase = 1
+		"hunter":
 			f.dmg_mul = 1.3
 			f.escort_mul = 2.0
 			f.enemy_start = Vector3(30000, -600, -8000)
 			f.enemy_rest = Vector3(14000, 300, -2000)
 			G.support.call_in()
 			G.cam.director = true
-		4:
+		"storm":
+			_place(G.theatre.arrival(0))
+			G.wing.aliens_launch = false
+			G.support.call_in(true)
+			G.pilot.begin(0)
+			if cp > 0:
+				wave = cp
+				G.wing.player_kills = cp * 4
+				phase = 2
+				phase_t = 0
+		"hammer":
+			var rp: Vector3 = G.theatre.zone_pos(1)
+			var home := Vector3(rp.x, 0, rp.z).normalized() * -52000.0      # 260 km towards home
+			_place(rp + home + Vector3(0, -2000, 0))
+			G.wing.aliens_launch = false
+			f.dmg_mul = 1.0
+			f.escort_mul = 0.7
+			f.enemy_start = rp + Vector3(9000, 300, 7000)
+			f.enemy_rest = rp + Vector3(2600, 200, 2100)
+			f.start_fleet([0, 0, 0] if cp == 0 else [0, 0], false)
+			_post(rp)
+			site_hp[0] = 100.0 if cp == 0 else 75.0
+			G.support.call_in(true)
+			G.pilot.begin(1)
+		"night":
+			f.dmg_mul = 1.1
+			f.escort_mul = 1.6
+			if cp > 0:                                # back at the relay, which is safe: the shipyard comes next
+				_place(G.theatre.arrival(1))
+				phase = 2
+				_obj(0, 1)
+			G.support.call_in()
+			G.cam.director = true
+		"last":
 			f.dmg_mul = 1.3
 			f.escort_mul = 2.0
 			f.carrier_armor = 3.5
@@ -153,6 +243,96 @@ func start(i: int) -> void:
 			f.enemy_rest = Vector3(13000, 400, -3000)
 			G.support.call_in()
 			G.cam.director = true
+
+
+## the Meridian (and so the support fleet, which jumps in round her) starts at p
+func _place(p: Vector3) -> void:
+	var ms = G.meridian
+	ms.position = p
+	ms.reset_physics_interpolation()
+	G.cam.snap()
+
+
+## the alien ships of this group stay by p: they attack the site, and our ships only when they come close
+func _post(p: Vector3, from: int = 0) -> void:
+	for k in range(from, G.fleet.escorts.size()):
+		G.fleet.escorts[k].post = p
+		G.fleet.escorts[k].post_on = true
+
+
+func _checkpoint(n: int, what: String) -> void:
+	if n <= checkpoint:
+		return
+	checkpoint = n
+	show_banner("CHECKPOINT", what)
+
+
+## alien warships within 30 km of the site wear it down
+func _site_wear(i: int, at: Vector3, rate: float) -> void:
+	var f = G.fleet
+	for e in f.escorts:
+		if e.alive and e.boom_t < 0 and not e.leaving and e.pos.distance_to(at) < 30000.0:
+			site_hp[i] = maxf(0.0, site_hp[i] - rate * (2.0 if e.kind == 1 else 1.0))
+
+
+## a skirmish: the battle the player set up on the skirmish screen
+func start_skirmish(cfg: Dictionary) -> void:
+	sk = cfg.duplicate()
+	level = SKIRMISH
+	cp_start = 0
+	checkpoint = 0
+	running = true
+	t = 0
+	phase = 0
+	phase_t = 0
+	result = ""
+	result_t = 0
+	reason = ""
+	timer_text = ""
+	allow_support = false
+	wave = 0
+	allies_lost = 0
+	tut_step = -1
+	objectives.clear()
+	var e: Array = SK_ENEMY[sk["enemy"]]
+	for g in ["Destroy every alien ship", "Do not lose your flagship"]:
+		objectives.append({"text": g, "state": 0, "bonus": false})
+	objectives.append({"text": "Lose no ships", "state": 0, "bonus": true})
+	var f = G.fleet
+	f.dmg_mul = [0.7, 1.0, 1.35][sk["diff"]]
+	f.escort_mul = [0.8, 1.3, 2.0][sk["diff"]]
+	f.carrier_armor = [1.0, 1.6, 2.6][sk["diff"]]
+	G.wing.aliens_launch = sk["fighters"]
+	var base := Vector3.ZERO
+	if sk["where"] >= 0:
+		base = G.theatre.arrival(sk["where"])
+		_place(base)
+	f.enemy_start = base + Vector3(26000, -900, -9000)
+	f.enemy_rest = base + Vector3(12000, 400, -3000)
+	if sk["ship"] == 1:
+		G.support.call_in()
+		G.cam.director = true
+	show_banner("SKIRMISH", "%s  /  %s" % [e[0], G.theatre.area_name(base) if sk["where"] >= 0 else "HIGH ORBIT"])
+
+
+func info() -> Dictionary:
+	if level == SKIRMISH:
+		var e: Array = SK_ENEMY[sk["enemy"]]
+		return {"id": "skirmish", "name": "SKIRMISH", "kind": e[0], "ship": "ESV DAWNBREAKER" if sk["ship"] == 1 else "ESV MERIDIAN"}
+	if level < 0:
+		return {}
+	return LEVELS[level]
+
+
+## the mission's title line: "MISSION 3  /  HOLD THE LINE" or "SKIRMISH  /  BATTLE GROUP"
+func title() -> String:
+	if level == SKIRMISH:
+		return "SKIRMISH  /  " + SK_ENEMY[sk["enemy"]][0]
+	return "MISSION %d  /  %s" % [level + 1, info().get("name", "")]
+
+
+func is_campaign() -> bool:
+	return level >= 0 and level < LEVELS.size()
 
 
 func stop() -> void:
@@ -186,7 +366,8 @@ func _end(won: bool, why: String) -> void:
 		for o in objectives:
 			if not o["bonus"] and o["state"] == 0:
 				o["state"] = 1
-		G.profile.won(level, objectives[objectives.size() - 1]["state"] == 1, t)
+		if is_campaign():
+			G.profile.won(level, objectives[objectives.size() - 1]["state"] == 1, t)
 		show_banner("MISSION COMPLETE", why)
 	else:
 		show_banner("MISSION FAILED", why)
@@ -214,17 +395,25 @@ func step() -> void:
 		if result_t == RESULT_DELAY:
 			G.menu.open_result()
 		return
-	match level:
-		0:
+	match info().get("id", ""):
+		"training":
 			_step_training()
-		1:
+		"picket":
 			_step_picket()
-		2:
+		"hold":
 			_step_hold()
-		3:
+		"hunter":
 			_step_hunter()
-		4:
+		"storm":
+			_step_storm()
+		"hammer":
+			_step_hammer()
+		"night":
+			_step_night()
+		"last":
 			_step_last()
+		"skirmish":
+			_step_skirmish()
 
 
 func _count_losses() -> void:
@@ -251,6 +440,7 @@ func _tut_go(i: int) -> void:
 	_climbed = 0
 	if i == 5:
 		_spawn_scouts()
+		_checkpoint(1, "the scouts")
 	if i == 11:
 		_obj(0, 1)
 		_obj(1, 1)
@@ -375,6 +565,7 @@ func _step_picket() -> void:
 					_end(true, "The picket line holds.")
 					return
 				show_banner("WAVE %d DESTROYED" % wave, "next wave inbound")
+				checkpoint = maxi(checkpoint, wave)
 				phase = 2
 				phase_t = 0
 		2:                                        # a pause between waves
@@ -430,6 +621,8 @@ func _step_hold() -> void:
 	allow_support = false
 	_obj(0, 1)
 	_obj(1, 1)
+	if G.war == G.flag:
+		_checkpoint(1, "the Dawnbreaker is here")
 	if f.boom_t >= 150:
 		_obj(2, 1)
 		_obj(3, 1 if (ms.alive and not ms.wrecked) else 2)
@@ -468,9 +661,13 @@ func _step_hunter() -> void:
 		0:                                        # the support fleet arrives; the first group comes after the handover
 			if G.war == flag and phase_t >= 520:
 				f.start_fleet(GROUP_A, false)
-				show_banner("BATTLE GROUP ALPHA", "four destroyers, two battleships - dead ahead")
 				phase = 1
 				phase_t = 0
+				if cp_start > 0:                      # from the checkpoint: ALPHA is already gone
+					for e in f.escorts:
+						e.gone = true
+				else:
+					show_banner("BATTLE GROUP ALPHA", "four destroyers, two battleships - dead ahead")
 		1:
 			var left := _group_left(0, GROUP_A.size())
 			timer_text = "ALPHA  %d   /   BRAVO  -" % left
@@ -488,6 +685,7 @@ func _step_hunter() -> void:
 			timer_text = "ALPHA  %d   /   BRAVO  %d" % [a, b]
 			if a == 0:
 				_obj(0, 1)
+				_checkpoint(1, "battle group ALPHA destroyed")
 			if b == 0 and phase_t > 120:
 				_obj(1, 1)
 			if a == 0 and b == 0 and phase_t > 120:
@@ -515,11 +713,15 @@ func _step_last() -> void:
 				phase_t = 0
 		1:                                        # the carrier fights; when its shield fails (or after a while) the flank comes
 			timer_text = "CARRIER  SHIELD %d%%   HULL %d%%" % [roundi(f.enemy_shield), roundi(f.enemy_hull)] if f.enemy_alive else ""
+			if cp_start > 0 and not _cp_done and f.enemy_alive and f.enemy_t > 160:
+				_cp_done = true                       # from the checkpoint: the carrier's shield is already down
+				f.enemy_shield = 0.0
 			if f.boom_t < 0 and ((f.enemy_alive and f.enemy_shield <= 0.0) or f.fleet_t > 2700):
 				var back := -Vector3(sin(flag.yaw), 0, cos(flag.yaw))
 				var c: Vector3 = flag.position
 				f.add_group([0, 0, 0, 0, 1, 1], c + back * 27000.0 + Vector3(4000, -700, 0), c + back * 9000.0, 60)
 				show_banner("CONTACTS ASTERN", "a second group is jumping in behind the fleet")
+				checkpoint = maxi(checkpoint, 1)
 				G.sfx.play_at("alarm", G.cam.global_position, -6.0, 1.2)
 				phase = 2
 				phase_t = 0
@@ -541,13 +743,227 @@ func _check_carrier() -> void:
 		_end(true, "The alien carrier is destroyed. The invasion is broken.")
 
 
+# ---------------------------------------------------------------- 5: SHARD STORM, in a Kestrel
+const STORM_KILLS := 12
+
+
+func _step_storm() -> void:
+	var flag = G.flag
+	var w = G.wing
+	var pl = G.pilot
+	if _lost(flag):
+		_obj(2, 2)
+		_end(false, "ESV DAWNBREAKER was destroyed")
+		return
+	if pl.stage == "fly":
+		_obj(0, 1)
+	objectives[1]["text"] = "Shoot down %d Shards   %d / %d" % [STORM_KILLS, mini(w.player_kills, STORM_KILLS), STORM_KILLS]
+	if w.player_kills >= STORM_KILLS:
+		_obj(1, 1)
+	if pl.downs > 0:
+		_obj(3, 2)
+	match phase:
+		0:                                        # first wave: once you are out (or after half a minute)
+			timer_text = "SHARDS INBOUND"
+			if flag.present and G.support.called_t > G.support.HANDOVER and (pl.stage == "fly" and pl.stage_t > 200 or phase_t > 2400):
+				_storm_wave()
+		1:
+			timer_text = "WAVE %d   /   SHARDS %d" % [wave, w.shards_alive()]
+			if w.shards_alive() <= 2 and phase_t > 400:
+				if wave >= 3 and w.player_kills >= STORM_KILLS:
+					if w.shards_alive() == 0:
+						_obj(2, 1)
+						_obj(3, 1 if pl.downs == 0 else 2)
+						_end(true, "The Shard waves are broken. Anchorage is safe.")
+				elif wave >= 8:
+					if w.shards_alive() == 0:
+						_obj(1, 2)
+						_end(false, "The strike force got through: too few Shards stopped")
+				else:
+					if wave <= 2:
+						_checkpoint(wave, "wave %d broken" % wave)
+					show_banner("WAVE %d BROKEN" % wave, "more Shards inbound")
+					phase = 2
+					phase_t = 0
+		2:
+			timer_text = "NEXT WAVE IN  %d" % ceili((360 - phase_t) / 60.0)
+			if phase_t >= 360:
+				_storm_wave()
+
+
+func _storm_wave() -> void:
+	var flag = G.flag
+	var a := randf() * TAU
+	var at: Vector3 = flag.position + Vector3(cos(a), randf_range(-0.15, 0.25), sin(a)) * 9000.0
+	G.wing.spawn_wave(14, at)
+	wave += 1
+	show_banner("WAVE %d" % wave, "fourteen Shards, %d km out" % roundi(flag.position.distance_to(at) * 0.005))
+	G.sfx.play_at("alarm", G.cam.global_position, -8.0, 1.3)
+	phase = 1
+	phase_t = 0
+
+
+# ---------------------------------------------------------------- 6: HAMMERFALL, in an Anvil
+func _step_hammer() -> void:
+	var f = G.fleet
+	var pl = G.pilot
+	var rp: Vector3 = G.theatre.zone_pos(1)
+	if _lost(G.flag):
+		_end(false, "ESV DAWNBREAKER was destroyed")
+		return
+	var left: int = f.hostiles_left()
+	if phase < 2:
+		_site_wear(0, rp, 0.0045)
+		if site_hp[0] <= 0.0:
+			_obj(2, 2)
+			_end(false, "Talon Relay has gone silent")
+			return
+	if pl.craft != null and pl.stage == "fly" and pl.craft.p.distance_to(rp) < 16000.0:
+		_obj(0, 1)
+	objectives[1]["text"] = "Destroy the three destroyers   %d / 3" % (3 - left)
+	match phase:
+		0:                                        # your wingmen follow you off the deck
+			if pl.stage == "fly":
+				G.wing.launch_some(G.flag, G.wing.ANVIL, 3)
+				phase = 1
+				phase_t = 0
+		1:
+			if left <= 1 and cp_start == 0:
+				_checkpoint(1, "one destroyer down")
+			if f.fleet_t > f.last_jump and left == 0:
+				_obj(0, 1)
+				_obj(1, 1)
+				_obj(2, 1)
+				show_banner("RELAY SAVED", "now bring your Anvil home  -  R lands you")
+				G.wing.recall()
+				phase = 2
+				phase_t = 0
+		2:
+			if pl.landings > 0:
+				_obj(3, 1)
+				_end(true, "Talon Relay is saved, and VA-27 is home.")
+			elif phase_t > 5400:
+				_obj(3, 2)
+				_end(true, "Talon Relay is saved.")
+
+
+# ---------------------------------------------------------------- 7: LONG NIGHT, across the map
+func _step_night() -> void:
+	var f = G.fleet
+	var th = G.theatre
+	var flag = G.flag
+	if _lost(flag):
+		_obj(2, 2)
+		_end(false, "ESV DAWNBREAKER was destroyed")
+		return
+	if allies_lost > 2:
+		_obj(3, 2)
+	match phase:
+		0:                                        # the fleet gathers, then the relay calls for help
+			if G.war == flag and phase_t >= 420:
+				var rp: Vector3 = th.zone_pos(1)
+				f.enemy_start = rp + Vector3(16000, 500, -9000)
+				f.enemy_rest = rp + Vector3(4000, 300, -2500)
+				f.start_fleet([0, 0, 0, 1], false)
+				_post(rp)
+				th.dest = 1
+				show_banner("TALON RELAY UNDER ATTACK", "TAB for the map, 2 picks the relay, J jumps")
+				G.sfx.play_at("alarm", G.cam.global_position, -6.0, 1.2)
+				phase = 1
+				phase_t = 0
+		1:
+			_site_wear(0, th.zone_pos(1), 0.0035)
+			timer_text = "RELAY %d%%   /   SHIPYARD %d%%" % [roundi(site_hp[0]), roundi(site_hp[1])]
+			if site_hp[0] <= 0.0:
+				_obj(0, 2)
+				_end(false, "Talon Relay was destroyed")
+				return
+			if f.fleet_t > f.last_jump and f.hostiles_left() == 0:
+				_obj(0, 1)
+				_checkpoint(1, "the relay is safe")
+				phase = 2
+				phase_t = 0
+		2:
+			timer_text = "RELAY %d%%   /   SHIPYARD %d%%" % [roundi(site_hp[0]), roundi(site_hp[1])]
+			if phase_t >= 600:
+				var ap: Vector3 = th.zone_pos(0)
+				f.enemy_start = ap + Vector3(-15000, 600, 12000)
+				f.enemy_rest = ap + Vector3(-4200, 300, 3400)
+				f.start_fleet([0, 0, 0, 0, 1, 1], false)
+				_post(ap)
+				th.dest = 0
+				show_banner("ANCHORAGE UNDER ATTACK", "a battle group at the shipyard - TAB, 1, J")
+				G.sfx.play_at("alarm", G.cam.global_position, -6.0, 1.2)
+				phase = 3
+				phase_t = 0
+		3:
+			_site_wear(1, th.zone_pos(0), 0.003)
+			timer_text = "RELAY %d%%   /   SHIPYARD %d%%" % [roundi(site_hp[0]), roundi(site_hp[1])]
+			if site_hp[1] <= 0.0:
+				_obj(1, 2)
+				_end(false, "Anchorage was destroyed")
+				return
+			if f.fleet_t > f.last_jump and f.hostiles_left() == 0:
+				_obj(1, 1)
+				_obj(2, 1)
+				_obj(3, 1 if allies_lost <= 2 else 2)
+				_end(true, "The relay and the shipyard both stand.")
+
+
+# ---------------------------------------------------------------- a skirmish
+func _step_skirmish() -> void:
+	var f = G.fleet
+	var war = G.war
+	var e: Array = SK_ENEMY[sk["enemy"]]
+	var lead = G.flag if sk["ship"] == 1 else G.meridian
+	if _lost(lead):
+		_obj(1, 2)
+		_end(false, lead.ship_name + " was destroyed")
+		return
+	if ship_lost_count() > 0:
+		_obj(2, 2)
+	match phase:
+		0:
+			var ready: bool = war == lead if sk["ship"] == 1 else true
+			timer_text = "CONTACT IN  %d" % ceili(maxf(0.0, 300 - phase_t) / 60.0) if ready else ""
+			if ready and phase_t >= 300:
+				f.start_fleet(e[1], e[2])
+				if sk["fighters"] and not e[2]:
+					G.wing.spawn_wave(16, f.enemy_rest + Vector3(0, 400, 0))
+				show_banner("CONTACT", e[0].to_lower() + " jumping in")
+				phase = 1
+				phase_t = 0
+		1:
+			timer_text = "HOSTILES  %d" % f.hostiles_left()
+			if e[3] and wave == 0 and phase_t > 1200:      # the second group, on the flank
+				wave = 1
+				var side := Vector3(cos(war.yaw), 0, -sin(war.yaw))
+				f.add_group(e[1], war.position - side * 26000.0 + Vector3(0, 800, 0), war.position - side * 10000.0, 60)
+				show_banner("SECOND GROUP", "on the flank")
+			if f.fleet_t > f.last_jump and f.hostiles_left() == 0 and (not e[3] or wave == 1) and phase_t > 200:
+				_obj(0, 1)
+				_obj(1, 1)
+				_obj(2, 1 if ship_lost_count() == 0 else 2)
+				_end(true, "Every alien ship is destroyed.")
+
+
+## the line under the fighter's display in the fighter missions ("" = the usual one)
+func pilot_text() -> String:
+	if result != "":
+		return ""
+	match info().get("id", ""):
+		"storm":
+			return "SHARD STORM  -  %d SHARDS  /  YOUR KILLS %d OF %d" % [G.wing.shards_alive(), G.wing.player_kills, STORM_KILLS]
+		"hammer":
+			if phase == 2:
+				return "RELAY SAVED  -  R TO FLY HOME AND LAND"
+			var c = G.pilot.craft
+			var d: float = c.p.distance_to(G.theatre.zone_pos(1)) * 0.005 if c != null else 0.0
+			return "TALON RELAY %d%%  -  %d KM  -  %d DESTROYERS" % [roundi(site_hp[0]), roundi(d), G.fleet.hostiles_left()]
+	return ""
+
+
 # ================================================================= for the display and the result screen
-func info() -> Dictionary:
-	if level < 0:
-		return {}
-	return LEVELS[level]
-
-
 func time_text(frames: int) -> String:
 	var s := frames / 60
 	return "%d:%02d" % [s / 60, s % 60]

@@ -14,7 +14,45 @@ func run(main, scene: String) -> void:
 	m = main
 	var c = G.combat
 	var f = G.fleet
+	if m._test.has("skyhide"):                   # skyhide=atmo,clouds,earth,bodies (finding what draws what)
+		var sp = G.space
+		var hs: String = m._test["skyhide"]
+		var kids: Array = sp.planet_root.get_children()
+		if "earth" in hs:
+			sp.planet.visible = false
+		if "clouds" in hs:
+			sp.clouds.visible = false
+		if "atmo" in hs:
+			kids[2].visible = false
+		if "bodies" in hs:
+			for b in sp.sky_bodies:
+				b[0].visible = false
 	match scene:
+		"zone":                                   # a look at one of the map's places: z= index, d= distance, az= el= degrees
+			m.start_free()
+			steps(30)
+			var zi := int(m._test.get("z", "0"))
+			var zp: Vector3 = G.theatre.ZONES[zi]["pos"]
+			var dd := float(m._test.get("d", "3000"))
+			var az := deg_to_rad(float(m._test.get("az", "30")))
+			var el := deg_to_rad(float(m._test.get("el", "15")))
+			var eye := zp + Vector3(sin(az) * cos(el), sin(el), cos(az) * cos(el)) * dd
+			G.cam.override_pose = [eye, zp + Vector3(0, float(m._test.get("fy", "0")), 0)]
+			G.hud.show_hud = false
+			steps(2)
+		"map":                                    # the tactical map open (dest=, jump=1 jumps there first)
+			m.start_free()
+			G.support.call_in(true)
+			steps(int(m._test.get("pre", "500")))
+			G.theatre.dest = int(m._test.get("dest", "1"))
+			if m._test.has("jump"):
+				G.theatre.start_jump(G.theatre.dest)
+				steps(G.theatre.JUMP_SPOOL + int(m._test.get("after", "60")))
+				print("TEST map: war at ", G.war.position, " area ", G.theatre.area_name(G.war.position), " allies near ",
+					G.support.allies.filter(func(a): return a.position.distance_to(G.war.position) < 20000.0).size())
+			if not m._test.has("closed"):
+				G.mapview.open = true
+			G.cam.snap()
 		"free":
 			steps(400)
 		"title":
@@ -367,10 +405,10 @@ func run(main, scene: String) -> void:
 			steps(30)
 		"campaign":                               # play every mission with a simple bot player (headless check)
 			var only := int(m._test.get("level", "-1"))
-			for lv in 5:
+			for lv in G.mission.LEVELS.size():
 				if only >= 0 and lv != only:
 					continue
-				m.start_mission(lv)
+				m.start_mission(lv, int(m._test.get("cp", "0")))
 				var mi = G.mission
 				var n := 0
 				var shown := -1
@@ -382,16 +420,42 @@ func run(main, scene: String) -> void:
 						shown = mi.tut_step
 						print("  training step ", shown, " at ", n)
 					if n % 1200 == 0:
-						print("  L", lv + 1, " t ", n, " phase ", mi.phase, " war ", G.war.ship_name, " hull ", roundi(G.war.hull),
-							" hostiles ", f.hostiles_left(), " kills ", f.kills, " timer '", mi.timer_text, "'")
+						printerr("  L", lv + 1, " ms ", Time.get_ticks_msec(), " t ", n, " phase ", mi.phase, " war ", G.war.ship_name, " hull ", roundi(G.war.hull),
+							" hostiles ", f.hostiles_left(), " kills ", f.kills, " timer '", mi.timer_text, "'",
+							(" pilot %s kills %d downs %d '%s'" % [G.pilot.stage, G.wing.player_kills, G.pilot.downs, mi.pilot_text()]) if G.pilot.active else "")
 				steps(mi.RESULT_DELAY + 5)
 				var objs := []
 				for o in mi.objectives:
 					objs.append(("B:" if o["bonus"] else "") + str(o["state"]))
-				print("TEST L", lv + 1, " ", mi.LEVELS[lv]["name"], ": ", mi.result, " after ", n, " frames (",
+				printerr("TEST L", lv + 1, " ", mi.LEVELS[lv]["name"], ": ", mi.result, " after ", n, " frames (",
 					mi.time_text(n), ") reason '", mi.reason, "' objectives ", objs, " kills ", f.kills, " lost ",
 					mi.ship_lost_count(), " menu ", G.menu.visible, " screen ", G.menu.screen)
 			print("TEST profile unlocked ", G.profile.unlocked, " done ", G.profile.done, " bonus ", G.profile.bonus)
+		"flight":                                 # free flight: launched, cruising towards a place on the map
+			m.start_flight(int(m._test.get("type", "0")))
+			var n := 0
+			while n < int(m._test.get("n", "900")):
+				if G.pilot.stage == "hangar" and G.pilot.stage_t > 60:
+					G.pilot.stage = "catapult"
+					G.pilot.stage_t = 0
+				if G.pilot.stage == "fly":
+					G.pilot.aim = (G.theatre.zone_pos(int(m._test.get("to", "3"))) - G.pilot.craft.p).normalized()
+					G.pilot._boost = true
+				m.step()
+				n += 1
+			printerr("TEST flight: stage ", G.pilot.stage, " cruising ", G.pilot.craft.cruising, " speed ", G.pilot.craft.speed,
+				" at ", G.theatre.area_name(G.pilot.craft.p), " objective '", G.pilot.hud.objective, "'")
+		"skirmish":                               # a skirmish played by the bot: ship= enemy= fighters= where= diff=
+			m.start_skirmish({"ship": int(m._test.get("ship", "1")), "enemy": int(m._test.get("enemy", "2")),
+				"fighters": m._test.get("fighters", "1") == "1", "where": int(m._test.get("where", "-1")), "diff": int(m._test.get("diff", "1"))})
+			var mi = G.mission
+			var n := 0
+			while mi.result == "" and n < int(m._test.get("limit", "16000")):
+				_bot(n, -1)
+				m.step()
+				n += 1
+			printerr("TEST skirmish ", mi.SK_ENEMY[mi.sk["enemy"]][0], " at ", G.theatre.area_name(G.war.position), ": ", mi.result,
+				" after ", n, " reason '", mi.reason, "' kills ", f.kills, " lost ", mi.ship_lost_count(), " title '", mi.title(), "'")
 		"menu":                                   # the title screen after a few seconds
 			m.mode = "menu"
 			m.to_menu()
@@ -442,6 +506,14 @@ func _bot(n: int, lv: int) -> void:
 	var f = G.fleet
 	var mi = G.mission
 	var war = G.war
+	if G.pilot.active:
+		_pilot_bot(n)
+		return
+	var mid: String = mi.info().get("id", "")
+	if mid == "night" and (mi.phase == 1 or mi.phase == 3):     # jump to wherever the aliens are
+		var site: int = 1 if mi.phase == 1 else 0
+		if war.position.distance_to(G.theatre.zone_pos(site)) > 60000.0 and G.theatre.jump_block() == "":
+			G.theatre.start_jump(site)
 	if lv == 0:                                  # the training steps: do what each one asks
 		match mi.tut_step:
 			0:
@@ -487,6 +559,55 @@ func _bot(n: int, lv: int) -> void:
 	else:
 		c.broadside_hot = false
 		c.guns_hot = false
+
+
+## the fighter missions: fly at the nearest target, guns when lined up, missiles when locked, home when told
+func _pilot_bot(n: int) -> void:
+	var pl = G.pilot
+	var w = G.wing
+	var f = G.fleet
+	if pl.stage == "hangar" and pl.stage_t > 90:
+		pl.stage = "catapult"
+		pl.stage_t = 0
+		return
+	if pl.stage != "fly" or pl.craft == null or pl.craft.state != "fly":
+		return
+	var cr = pl.craft
+	if G.mission.info().get("id", "") == "hammer" and G.mission.phase == 2:
+		cr.state = "home"
+		cr.t = 0
+		cr.run = 0
+		return
+	var to := Vector3.ZERO
+	var d := 1e9
+	if pl.ctype == w.ANVIL:
+		if f.target_ok(pl.ship_tgt):
+			var tp: Vector3 = f.target_pos(pl.ship_tgt)
+			to = tp + (cr.p - tp).normalized() * f.target_len(pl.ship_tgt) * 0.2
+			d = tp.distance_to(cr.p) - f.target_len(pl.ship_tgt) * 0.36
+			if d < 900.0:
+				to = cr.p + (cr.p - tp).normalized() * 3000.0 + cr.b.z * 2000.0       # pull out after the pass
+			if pl.lock_t >= 45:
+				pl._missile()
+			if d < w.BOMB_RANGE * 1.4:
+				pl._bomb()
+	else:
+		var s = w._nearest(w.crafts.filter(func(o): return o.side == 1 and o.alive()), cr.p, 1e9)
+		if s != null:
+			to = s.p + s.v * (s.p.distance_to(cr.p) / 36.0)
+			d = s.p.distance_to(cr.p)
+			pl.tgt = s
+			if pl.lock_t >= 45 and n % 40 == 0:
+				pl._missile()
+		else:
+			to = G.flag.position + Vector3(0, 2000, 0)
+			d = to.distance_to(cr.p)
+	if to != Vector3.ZERO:
+		var want: Vector3 = (to - cr.p).normalized()
+		var ang: float = cr.b.z.angle_to(want)
+		pl.aim = cr.b.z.slerp(want, minf(1.0, 0.9 / maxf(ang, 0.001))).normalized() if ang > 0.9 else want
+		pl._guns = d < w.GUN_RANGE * 1.2 and ang < 0.15
+		pl._boost = d > 3000.0
 
 
 ## design previews: model = dawnbreaker | meridian | alien_destroyer | alien_battleship | alien_carrier | shard |
@@ -569,53 +690,11 @@ func _viewer() -> void:
 			subject.position = Vector3.ZERO
 			subject.rotation = Vector3(0, yw, 0)
 			fl.mat_alien.set_shader_parameter("t", 1.0)
-		"planet":                                     # the home world at its real size (a 1/50 model), the Dawnbreaker over it
+		"planet":                                     # the home world (now always at its real size), the Dawnbreaker over it
 			var sp = G.space
-			var R := 25600.0
-			sp.planet_root.position = Vector3(0, -R - 3200.0, 0)
-			sp.planet_root.rotation = Vector3(0.35, 0.0, 1.25)   # the axis tipped over, so below us is about 20 degrees north
-			var sdir: Vector3 = sp.sun_dir()
-			if t.has("sun"):                          # a different time of day
-				var sv: PackedStringArray = str(t["sun"]).split(",")
-				sdir = Vector3(float(sv[0]), float(sv[1]), float(sv[2])).normalized()
-				sp.sun.look_at_from_position(Vector3.ZERO, -sdir, Vector3.UP)
-				for c in sp.planet_root.get_children():
-					if c is MeshInstance3D and c.material_override is ShaderMaterial:
-						c.material_override.set_shader_parameter("sun_world", sdir)
-			var em := ShaderMaterial.new()
-			em.shader = load("res://shaders/earth.gdshader")
-			em.set_shader_parameter("sun_world", sdir)
-			em.set_shader_parameter("cloud_turn", sp.planet_spin - sp.cloud_spin)
-			var cm := ShaderMaterial.new()
-			cm.shader = load("res://shaders/clouds2.gdshader")
-			cm.set_shader_parameter("sun_world", sdir)
-			for pair in [[sp.planet, R, em], [sp.clouds, R * 1.0035, cm]]:
-				var sm := SphereMesh.new()
-				sm.radius = pair[1]
-				sm.height = pair[1] * 2.0
-				sm.radial_segments = 768
-				sm.rings = 384
-				pair[0].mesh = sm
-				pair[0].material_override = pair[2]
-				pair[0].scale = Vector3.ONE
-			for c in sp.planet_root.get_children():
-				if c != sp.planet and c != sp.clouds and c is MeshInstance3D:
-					var am := SphereMesh.new()
-					am.radius = R * 1.012
-					am.height = R * 2.024
-					am.radial_segments = 384
-					am.rings = 192
-					c.mesh = am
-					if c.material_override is ShaderMaterial:
-						c.material_override.set_shader_parameter("falloff", 7.0)
-			sp.moon_pivot.visible = false
 			var hide: String = t.get("hide", "")
 			if "clouds" in hide:
 				sp.clouds.visible = false
-			if "atmo" in hide:
-				for c in sp.planet_root.get_children():
-					if c != sp.planet and c != sp.clouds and c is MeshInstance3D:
-						c.visible = false
 			if "ship" in hide:
 				G.flag.visible = false
 			var f = G.flag

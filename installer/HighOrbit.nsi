@@ -10,7 +10,7 @@ SetCompressor /SOLID lzma
 SetCompressorDictSize 64
 
 !define APP      "High Orbit"
-!define VERSION  "1.0"
+!define VERSION  "1.1"
 !define PUBLISHER "Ameen Yousuf Taher"
 !define EXE      "HighOrbit.exe"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\HighOrbit"
@@ -29,7 +29,7 @@ InstallDirRegKey HKCU "Software\HighOrbit" "InstallDir"
 RequestExecutionLevel user
 BrandingText "${APP} ${VERSION}"
 
-VIProductVersion "1.0.0.0"
+VIProductVersion "1.1.0.0"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "FileDescription" "${APP} Setup"
 VIAddVersionKey "CompanyName" "${PUBLISHER}"
@@ -44,7 +44,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_UNICON "..\icon.ico"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "HIGH ORBIT - Humanity's Last Stand"
-!define MUI_WELCOMEPAGE_TEXT "This installs High Orbit ${VERSION} on your computer.$\r$\n$\r$\nCommand a 5 km orbital defence cruiser - and later the 16 km supercarrier DAWNBREAKER - against an alien invasion fleet. Five campaign missions, starting with a training mission that teaches every control.$\r$\n$\r$\nNeeds 64-bit Windows 10 or 11 and a graphics card with Vulkan support.$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "This installs High Orbit ${VERSION} on your computer.$\r$\n$\r$\nCommand a 5 km orbital defence cruiser - and later the 16 km supercarrier DAWNBREAKER and her 50 fighters - against an alien invasion fleet, 800 km above a real-size planet. Eight campaign missions (two of them in the cockpit of a fighter), skirmishes, free flight, and a map 1800 km across. Later versions install themselves from the title screen.$\r$\n$\r$\nNeeds 64-bit Windows 10 or 11 and a graphics card with Vulkan support.$\r$\n$\r$\nClick Next to continue."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Play High Orbit now"
 !define MUI_FINISHPAGE_SHOWREADME ""

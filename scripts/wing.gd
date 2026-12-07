@@ -46,6 +46,8 @@ var aliens_launch := true       # the alien carrier sends out Shards (off in the
 var waves := 0
 var last_wave := -100000
 var player = null               # the craft the player flies (pilot.gd)
+var shard_kills := 0            # Shards shot down (by anyone of ours)
+var player_kills := 0           # ... by the player
 var _caps: Array = []           # the capital ships as capsules to steer round: [a, b, r, ship]
 var _mm: Array = []             # one MultiMesh per type
 var _human_ships: Array = []
@@ -84,6 +86,8 @@ class Craft:
 	var speed := 0.0
 	var hit_t := 0              # frames since it was last hit (shield flash)
 	var aux := 0.0              # (for tests: how far it is from where it is going)
+	var by_player := false      # the player's round finished it
+	var cruise_ok := true       # may use the cruise drive (not on the final approach home)
 
 	func alive() -> bool:
 		return state == "fly" or state == "home" or state == "launch" or state == "land" or state == "hangar"
@@ -99,6 +103,7 @@ class Round:
 	var foe = null
 	var ship := -2
 	var alive := true
+	var mine := false           # fired by the player
 
 
 func _ready() -> void:
@@ -134,6 +139,8 @@ func reset() -> void:
 	waves = 0
 	last_wave = -100000
 	player = null
+	shard_kills = 0
+	player_kills = 0
 	for key in CARRY:
 		var sh = G.flag if key == "flag" else G.meridian
 		if sh == null:
@@ -182,6 +189,23 @@ func launch(only_ship = null) -> int:
 		c.t = -int(k / tubes.size()) * 40 - randi() % 8
 		n += 1
 	return n
+
+
+## n fighters of one type off one ship (the missions' wingmen)
+func launch_some(ship, type: int, n: int) -> int:
+	var tubes: Array = bays(ship)["launch"]
+	if tubes.is_empty():
+		return 0
+	var k := 0
+	for c: Craft in crafts:
+		if k >= n:
+			break
+		if c.side == 0 and c.home == ship and c.type == type and c.state == "docked" and c.t >= 0 and not c.player:
+			c.bay = k % tubes.size()
+			c.state = "queued"
+			c.t = -int(k / tubes.size()) * 40 - 20
+			k += 1
+	return k
 
 
 ## SHIFT + L: everyone home to land and rearm
@@ -268,6 +292,7 @@ func step() -> void:
 				if c.t > 60:
 					c.state = "fly"
 			"fly":
+				c.cruise_ok = true
 				if not c.player:
 					if c.type == KESTREL:
 						_ai_kestrel(c, shards)
@@ -313,6 +338,10 @@ func _start_launch(c: Craft) -> void:
 func _kill(c: Craft) -> void:
 	c.state = "dead"
 	c.t = 0
+	if c.side == 1:
+		shard_kills += 1
+		if c.by_player:
+			player_kills += 1
 	G.fx.blast(c.p, 22.0 if c.type != ANVIL else 34.0, 26, Color8(255, 180, 90))
 	G.fx.blast(c.p, 8.0, 14, Color8(255, 255, 230))
 	if (c.p - G.cam.global_position).length() < 3000.0:
@@ -322,9 +351,33 @@ func _kill(c: Craft) -> void:
 
 
 # ================================================================= the aliens' Shards
+## a wave of n Shards appears round `at` (the missions send them in without a carrier)
+func spawn_wave(n: int, at: Vector3, spread: float = 1500.0) -> void:
+	for k in n:
+		var c := Craft.new()
+		c.type = SHARD
+		c.side = 1
+		_arm(c)
+		var d := G.rand_dir()
+		c.p = at + d * spread * randf_range(0.3, 1.0)
+		c.b = Basis.looking_at(-d, Vector3.UP)
+		c.v = d * 1.2
+		c.state = "fly"
+		c.hunter = k % 5 < 2
+		crafts.append(c)
+
+
+func shards_alive() -> int:
+	var n := 0
+	for c: Craft in crafts:
+		if c.side == 1 and c.alive():
+			n += 1
+	return n
+
+
 func _alien_waves() -> void:
 	var f = G.fleet
-	if not aliens_launch or not f.enemy_alive or f.enemy_t < 600 or waves >= 3:
+	if not aliens_launch or not f.enemy_alive or f.enemy_t < 600 or waves >= 3 or f.carrier_subs[1] <= 0.0:
 		return
 	if G.tick - last_wave < 2400:
 		return
@@ -379,7 +432,7 @@ func fly(c: Craft, want: Vector3, speed: float, avoid: bool = true) -> void:
 	c.b = Basis.looking_at(-nf, up).orthonormalized()
 	# the cruise drive, far from the enemy
 	var foe_d := _enemy_distance(c)
-	c.cruising = foe_d > CRUISE_OFF and speed > st["sp"] and not c.foe
+	c.cruising = foe_d > CRUISE_OFF and speed > st["sp"] and not c.foe and c.cruise_ok
 	if c.cruising:
 		speed = CRUISE
 	elif c.boosting or speed > st["sp"]:
@@ -600,6 +653,7 @@ func _go_home(c: Craft) -> void:
 	var outd: Vector3 = (sh.lw(bay[0] + bay[1]) - mouth).normalized()
 	var gate := mouth + outd * 1200.0
 	var d_gate := c.p.distance_to(gate)
+	c.cruise_ok = d_gate > 9000.0                   # the cruise drive brings it most of the way, then it slows for the approach
 	c.aux = d_gate if c.run != 7 else -c.p.distance_to(mouth)
 	if c.run != 7:
 		fly(c, gate - c.p, T[c.type]["bst"] if d_gate > 1500.0 else T[c.type]["sp"] * 0.8)
@@ -628,6 +682,7 @@ func _fire(c: Craft, kind: int, foe, ship: int, at = null) -> void:
 	r.side = c.side
 	r.foe = foe
 	r.ship = ship
+	r.mine = c.player
 	var f: Vector3 = c.b.z
 	var dir := f
 	if at != null:
@@ -697,6 +752,8 @@ func _rounds(shards: Array, ours: Array) -> void:
 				if _seg_hit(r.p - seg, r.p, c.p, rad):
 					r.alive = false
 					_hurt(c, r.dmg)
+					if r.mine and c.hull <= 0.0:
+						c.by_player = true
 					G.fx.blast(r.p, 6.0 if r.kind != 1 else 16.0, 10, Color8(255, 210, 140))
 					break
 			if not r.alive:
