@@ -18,8 +18,8 @@ var _noise := RandomNumberGenerator.new()
 const SET := {
 	"missile": [-6.0, 1500.0, 2, 5], "boom_s": [-6.0, 2500.0, 2, 6], "boom_m": [-3.0, 4000.0, 3, 5],
 	"boom_l": [0.0, 7000.0, 6, 4], "nuke": [3.0, 12000.0, 20, 2], "charge": [-3.0, 3000.0, 30, 1],
-	"cannon": [2.0, 6000.0, 30, 2], "rail": [-5.0, 2500.0, 2, 4], "broadside": [-7.0, 2500.0, 3, 4],
-	"pd": [-15.0, 1500.0, 4, 2], "laser": [-17.0, 500.0, 3, 3], "shield": [-6.0, 3000.0, 6, 3],
+	"cannon": [3.0, 6000.0, 30, 2], "rail": [-4.0, 2500.0, 2, 4], "broadside": [-4.0, 2500.0, 4, 4],
+	"pd": [-9.0, 1500.0, 15, 2], "laser": [-12.0, 900.0, 4, 3], "shield": [-6.0, 3000.0, 6, 3],
 	"plasma": [-8.0, 3000.0, 5, 3], "jump": [-2.0, 15000.0, 8, 3], "door": [-12.0, 900.0, 4, 2],
 	"beam": [-4.0, 9000.0, 20, 2], "alarm": [-10.0, 100000.0, 90, 1],
 }
@@ -37,7 +37,7 @@ func build() -> void:
 	streams["cannon"] = _wav(_cannon())
 	streams["rail"] = _wav(_rail())
 	streams["broadside"] = _wav(_broadside())
-	streams["pd"] = _wav(_tick())
+	streams["pd"] = _wav(_pd())
 	streams["laser"] = _wav(_laser())
 	streams["shield"] = _wav(_shield())
 	streams["plasma"] = _wav(_plasma())
@@ -184,23 +184,32 @@ func _charge() -> PackedFloat32Array:               # a rising whine with a thro
 	return out
 
 
-func _cannon() -> PackedFloat32Array:               # the main gun: a huge thump, a sharp crack and a long rumble
-	var dur := 3.2
+## the hull ringing after a heavy gun fires: a few out-of-tune partials of a big steel structure
+func _clang(t: float, f: float, decay: float) -> float:
+	return (sin(TAU * f * t) * 0.5 + sin(TAU * f * 1.53 * t) * 0.3 + sin(TAU * f * 2.37 * t) * 0.2
+		+ sin(TAU * f * 3.11 * t) * 0.12) * exp(-t * decay)
+
+
+func _cannon() -> PackedFloat32Array:               # the main gun: a huge thump, a sharp crack, the hull ringing, a long rumble
+	var dur := 3.6
 	var n := int(dur * RATE)
 	var out := PackedFloat32Array()
 	out.resize(n)
 	var ph := 0.0
 	var lo := 0.0
 	var rum := 0.0
+	var rum2 := 0.0
 	for i in n:
 		var t := float(i) / RATE
-		var f := 35.0 + 110.0 * exp(-t * 6.0)
+		var f := 30.0 + 120.0 * exp(-t * 7.0)
 		ph += TAU * f / RATE
 		var x := _n()
-		lo += 0.2 * (x - lo)
+		lo += 0.25 * (x - lo)
 		rum += 0.03 * (x - rum)
-		var crack := (x - lo) * exp(-t * 28.0)
-		out[i] = sin(ph) * exp(-t * 2.6) * 0.85 + crack * 0.9 + rum * 2.5 * (1.0 - exp(-t * 20.0)) * exp(-t * 1.1)
+		rum2 += 0.5 * (rum - rum2) * 0.1
+		var crack := (x - lo) * exp(-t * 32.0)
+		out[i] = (sin(ph) * exp(-t * 2.2) * 0.95 + crack * 0.8 + _clang(t, 61.0, 2.8) * 0.35
+			+ rum * 2.8 * (1.0 - exp(-t * 18.0)) * exp(-t * 0.9) + rum2 * 6.0 * exp(-t * 0.7))
 	return out
 
 
@@ -218,49 +227,80 @@ func _rail() -> PackedFloat32Array:                 # an electric crack falling 
 		ring += TAU * 930.0 / RATE
 		var x := _n()
 		lo += 0.4 * (x - lo)
-		out[i] = sin(ph) * exp(-t * 8.0) * 0.5 + (x - lo) * exp(-t * 22.0) * 0.6 + sin(ring) * exp(-t * 5.0) * 0.15
+		out[i] = (sin(ph) * exp(-t * 8.0) * 0.5 + (x - lo) * exp(-t * 22.0) * 0.6 + sin(ring) * exp(-t * 5.0) * 0.12
+			+ sin(TAU * (42.0 + 40.0 * exp(-t * 10.0)) * t) * exp(-t * 6.0) * 0.6 + _clang(t, 88.0, 5.0) * 0.2)
 	return out
 
 
-func _broadside() -> PackedFloat32Array:            # a heavy thud
-	var dur := 0.8
+func _broadside() -> PackedFloat32Array:            # two barrels, 70 ms apart: a deep blast each, the mount ringing, a roll
+	var dur := 1.8
 	var n := int(dur * RATE)
 	var out := PackedFloat32Array()
 	out.resize(n)
-	var ph := 0.0
-	var y := 0.0
-	for i in n:
+	for shot in 2:
+		var t0 := shot * 0.07
+		var ph := 0.0
+		var y := 0.0
+		var lo := 0.0
+		for i in n:
+			var t := float(i) / RATE - t0
+			if t < 0.0:
+				continue
+			ph += TAU * (38.0 + 85.0 * exp(-t * 11.0)) / RATE
+			var x := _n()
+			y += 0.12 * (x - y)
+			lo += 0.35 * (x - lo)
+			out[i] += (sin(ph) * exp(-t * 5.5) * 0.75 + (x - lo) * exp(-t * 40.0) * 0.55 + y * 2.4 * exp(-t * 3.2)
+				+ _clang(t, 118.0, 7.0) * 0.18) * (1.0 if shot == 0 else 0.8)
+	var r := 0.0
+	for i in n:                                     # the low roll that follows, like distant thunder
 		var t := float(i) / RATE
-		ph += TAU * (45.0 + 60.0 * exp(-t * 12.0)) / RATE
-		y += 0.15 * (_n() - y)
-		out[i] = sin(ph) * exp(-t * 9.0) * 0.8 + y * 2.0 * exp(-t * 10.0)
+		r += 0.02 * (_n() - r)
+		out[i] = out[i] * 0.62 + r * 4.0 * (1.0 - exp(-t * 6.0)) * exp(-t * 1.6)
 	return out
 
 
-func _tick() -> PackedFloat32Array:                 # one round of the point-defence guns
-	var n := int(0.07 * RATE)
+## a quarter-second burst of the point-defence rotary guns: 70 rounds a second blur into a hard growl, each round a
+## low punch with a crack on top, over the whine of the barrels spinning (played back to back while they fire)
+func _pd() -> PackedFloat32Array:
+	var dur := 0.3
+	var n := int(dur * RATE)
 	var out := PackedFloat32Array()
 	out.resize(n)
 	var lo := 0.0
+	var body := 0.0
+	var rate := 70.0
 	for i in n:
 		var t := float(i) / RATE
+		var k := fmod(t * rate, 1.0) / rate               # time since the last round
 		var x := _n()
-		lo += 0.5 * (x - lo)
-		out[i] = (x - lo) * exp(-t * 90.0) * 0.8 + sin(TAU * 1400.0 * t) * exp(-t * 110.0) * 0.4
+		lo += 0.45 * (x - lo)
+		body += 0.08 * (x - body)
+		var round_ := sin(TAU * (95.0 + 260.0 * exp(-k * 160.0)) * k) * exp(-k * 120.0) * 0.8
+		var crack := (x - lo) * exp(-k * 420.0) * 0.55
+		var whine := sin(TAU * 410.0 * t + sin(TAU * 7.0 * t) * 2.0) * 0.05
+		var edge := minf(1.0, t / 0.01) * minf(1.0, (dur - t) / 0.03)
+		out[i] = (round_ + crack + body * 2.2 * exp(-k * 60.0) + whine) * edge * 0.8
 	return out
 
 
-func _laser() -> PackedFloat32Array:                # a short falling "pew"
-	var dur := 0.16
+func _laser() -> PackedFloat32Array:                # a heavy laser: a hard electric snap, a sizzle, and a deep hum falling away
+	var dur := 0.55
 	var n := int(dur * RATE)
 	var out := PackedFloat32Array()
 	out.resize(n)
 	var ph := 0.0
+	var hp := 0.0
+	var lo := 0.0
 	for i in n:
 		var t := float(i) / RATE
-		ph += TAU * (1900.0 - 1300.0 * t / dur) / RATE
-		var sq := 1.0 if sin(ph) > 0.0 else -1.0
-		out[i] = (sin(ph) * 0.6 + sq * 0.15) * exp(-t * 18.0) * minf(1.0, t / 0.004)
+		ph += TAU * (520.0 - 380.0 * minf(1.0, t / 0.25)) / RATE
+		hp += TAU * (70.0 + 30.0 * exp(-t * 8.0)) / RATE
+		var x := _n()
+		lo += 0.6 * (x - lo)
+		var sizzle := (x - lo) * (0.5 + 0.5 * sin(TAU * 90.0 * t)) * exp(-t * 9.0)
+		out[i] = (sin(ph) * 0.25 * exp(-t * 7.0) + sizzle * 0.45 + sin(hp) * 0.5 * exp(-t * 5.0)
+			+ x * exp(-t * 300.0) * 0.6) * minf(1.0, t / 0.002)
 	return out
 
 

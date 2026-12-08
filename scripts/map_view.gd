@@ -1,9 +1,10 @@
 extends Control
 ## map_view.gd - the tactical map (TAB), and the markers in the view that show where the map's places are.
 ##
-## The map is seen from above, north (+z) up. It shows the five places (theatre.gd), the ship we command and her
-## heading, our other ships and fighters, every alien warship and fighter, the broadside range round us, and the
-## place picked for the jump drive. 1 - 5 or a click picks a place, J jumps there, TAB or ESC closes the map.
+## The map is seen from above, north (+z) up. It shows the ten places (theatre.gd) - the relays with their sensor
+## cover - the ship we command and her heading, our other ships and fighters, the alien warships and fighters our
+## sensors can see (stations.gd), the broadside range round us, and the place picked for the jump drive.
+## 1 - 9 and 0 or a click picks a place, J jumps there, TAB or ESC closes the map.
 ## The game goes on while the map is open.
 
 const PAL := [Color8(110, 225, 255), Color8(255, 196, 90), Color8(255, 96, 84), Color8(130, 255, 175), Color8(200, 215, 235)]
@@ -48,9 +49,11 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := (event as InputEventKey).keycode
-		if k >= KEY_1 and k <= KEY_5:
-			G.theatre.dest = k - KEY_1
-			G.sfx.play_at("tick", G.cam.global_position, -14.0, 1.8)
+		if (k >= KEY_1 and k <= KEY_9) or k == KEY_0:
+			var z: int = 9 if k == KEY_0 else k - KEY_1
+			if z < G.theatre.ZONES.size():
+				G.theatre.dest = z
+				G.sfx.play_at("tick", G.cam.global_position, -14.0, 1.8)
 		elif k == KEY_J:
 			if G.theatre.start_jump(G.theatre.dest):
 				open = false
@@ -92,6 +95,9 @@ func _draw() -> void:
 	vs = px / ui
 	_zone_hit.clear()
 	if G.main.mode == "menu" or G.menu.visible or G.main.show_on:
+		return
+	if G.space.alien_world:                       # at Tartarus: none of our places are anywhere near
+		open = false
 		return
 	if open:
 		_map()
@@ -163,17 +169,34 @@ func _map() -> void:
 		gz += g
 	draw_line(Vector2(mr.position.x + 14, mr.end.y - 14), Vector2(mr.position.x + 14 + g * _k, mr.end.y - 14), _col(GREY, 200), 1.5)
 	_text("100 KM", Vector2(mr.position.x + 14, mr.end.y - 20), GREY, 200, 10)
+	# sensor cover: round every live relay and the yard
+	var st = G.stations
+	for si in st.sites.size():
+		var sv = st.sites[si]
+		if sv.alive:
+			var cr: float = (st.YARD_COVER if sv.yard else st.COVER) * _k
+			draw_circle(_w2m(sv.position), cr, _col(CYAN, 7))
+			draw_arc(_w2m(sv.position), cr, 0, TAU, 72, _col(CYAN, 34), 1.0, true)
 	# the places
 	for i in th.ZONES.size():
 		var z: Dictionary = th.ZONES[i]
 		var s := _w2m(z["pos"])
-		var p := RED if i == 4 else (AMBER if i == th.dest else CYAN)
+		var si: int = st.site_of_zone(i)
+		var dead: bool = si >= 0 and not st.sites[si].alive
+		var p := RED if i == 4 or dead else (AMBER if i == th.dest else CYAN)
 		var rr := maxf(z["r"] * _k, 7.0)
 		draw_arc(s, rr, 0, TAU, 40, _col(p, 70), 1.0, true)
-		draw_circle(s, 3.0, _col(p, 230))
+		if si > 0:                                # a relay: a small mast with a beacon ring
+			draw_line(s + Vector2(0, 4), s + Vector2(0, -7), _col(p, 230), 1.5)
+			draw_arc(s + Vector2(0, -2), 4.0, 0, TAU, 12, _col(p, 230), 1.2, true)
+			if dead:
+				draw_line(s + Vector2(-6, -6), s + Vector2(6, 6), _col(RED, 255), 2.0)
+				draw_line(s + Vector2(-6, 6), s + Vector2(6, -6), _col(RED, 255), 2.0)
+		else:
+			draw_circle(s, 3.0, _col(p, 230))
 		if i == th.dest:
 			draw_arc(s, rr + 6.0, 0, TAU, 40, _col(AMBER, 220), 1.5, true)
-		_text("%d  %s" % [i + 1, z["name"]], s + Vector2(rr + 6, -2), p, 235, 12)
+		_text("%d  %s" % [(i + 1) % 10, z["name"]], s + Vector2(rr + 6, -2), p, 235, 12)
 		_text("%d KM" % roundi(war.position.distance_to(z["pos"]) * 0.005), s + Vector2(rr + 6, 11), GREY, 170, 10)
 		_zone_hit.append([Rect2(s - Vector2(40, 30), Vector2(170, 60)), i])
 	# broadside range round the ship we command
@@ -185,13 +208,13 @@ func _map() -> void:
 	draw_dashed_line(me, _w2m(dz), _col(AMBER, 150), 1.0, 6.0, true)
 	# aliens: warships and fighters
 	var f = G.fleet
-	for i in range(-1, f.escorts.size()):
-		if f.target_ok(i):
+	for i in f.target_ids():
+		if f.target_ok(i) and st.seen(f.target_pos(i)):
 			var s := _w2m(f.target_pos(i))
 			var r := 6.0 if i == -1 else 4.0
 			draw_colored_polygon(PackedVector2Array([s + Vector2(0, -r), s + Vector2(r, 0), s + Vector2(0, r), s + Vector2(-r, 0)]), _col(RED, 220))
 	for c in G.wing.crafts:
-		if c.alive():
+		if c.alive() and (c.side == 0 or st.seen(c.p)):
 			draw_circle(_w2m(c.p), 1.2, _col(RED if c.side == 1 else CYAN, 180))
 	# our ships
 	for a in G.support.allies:
@@ -229,8 +252,10 @@ func _side_panel(r: Rect2) -> void:
 		var sel: bool = i == th.dest
 		if sel:
 			draw_rect(Rect2(r.position.x + 4, y - 14, r.size.x - 8, 20), _col(AMBER, 30), true)
-		_text("%d" % (i + 1), Vector2(x, y), AMBER if sel else GREY, 230, 12)
-		_text(z["name"], Vector2(x + 22, y), AMBER if sel else (RED if i == 4 else CYAN), 230, 12)
+		var si: int = G.stations.site_of_zone(i)
+		var dead: bool = si >= 0 and not G.stations.sites[si].alive
+		_text("%d" % ((i + 1) % 10), Vector2(x, y), AMBER if sel else GREY, 230, 12)
+		_text(z["name"] + ("  (LOST)" if dead else ""), Vector2(x + 22, y), AMBER if sel else (RED if i == 4 or dead else CYAN), 230, 12)
 		_text("%d KM" % roundi(war.position.distance_to(z["pos"]) * 0.005), Vector2(r.end.x - 16, y), GREY, 200, 11, HORIZONTAL_ALIGNMENT_RIGHT)
 		_zone_hit.append([Rect2(r.position.x, y - 14, r.size.x, 20), i])
 		y += 22
@@ -241,6 +266,12 @@ func _side_panel(r: Rect2) -> void:
 	for line in _wrap(z["blurb"], r.size.x - 32, 11):
 		_text(line, Vector2(x, y), GREY, 200, 11)
 		y += 15
+	var dsi: int = G.stations.site_of_zone(th.dest)
+	if dsi >= 0:
+		y += 4
+		var ok: bool = G.stations.sites[dsi].alive
+		_text(G.stations.status(dsi), Vector2(x, y), GREEN if ok else RED, 230, 11)
+		y += 15
 	y += 14
 	var sp: float = th.spool()
 	if sp >= 0.0:
@@ -249,11 +280,14 @@ func _side_panel(r: Rect2) -> void:
 		draw_rect(Rect2(x, y + 6, (r.size.x - 32) * sp, 6), _col(AMBER, 230), true)
 	else:
 		var why: String = th.jump_block()
+		if why == "" and not G.stations.beacon(th.dest):
+			why = "NO LIVE BEACON NEAR " + z["name"]
 		if why == "":
 			_text("J   JUMP TO %s" % z["name"], Vector2(x, y), GREEN, 255, 12)
 		else:
 			_text("JUMP DRIVE: " + why, Vector2(x, y), RED, 230, 11)
-	_text("1 - 5 PICK     J JUMP     TAB CLOSE", Vector2(x, r.end.y - 14), GREY, 170, 10)
+	_text("1 - 0 PICK     J JUMP     TAB CLOSE", Vector2(x, r.end.y - 14), GREY, 170, 10)
+	_text("SHADED: SENSOR COVER FROM THE RELAYS", Vector2(x, r.end.y - 30), GREY, 140, 9)
 
 
 func _wrap(s: String, w: float, size: int) -> Array:

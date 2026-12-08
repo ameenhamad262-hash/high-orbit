@@ -30,6 +30,12 @@ const ARRIVE := 170                         # frames from dropping out to stoppi
 const HANDOVER := 420                       # frames after the call: the player takes command
 
 var called_t := -1                          # frames since the call (-1 = not called)
+var face_to := Vector3.INF                  # the fleet arrives facing this point (INF: the alien fleet, or +x)
+var with_prom := false                      # the Prometheus comes too (from mission 10, and in free play once she is
+                                            # launched): she drops out last, and the player takes command of her
+var prom_rest := Vector3.ZERO
+var prom_start := Vector3.ZERO
+const PROM_JUMP := 250                      # frames after the call: the Prometheus arrives
 var allies: Array = []
 var flag_rest := Vector3.ZERO
 var flag_start := Vector3.ZERO
@@ -77,6 +83,7 @@ class Ally:
 	var shield_mi: MeshInstance3D
 	var shield_mat: ShaderMaterial
 	var plume_nodes: Array = []
+	var repair_at := Vector3.INF                # sent to mend a relay (stations.gd): it goes there instead
 
 	var sh := Vector3(175, 165, 610)
 	var sh_cy := 30.0
@@ -230,7 +237,8 @@ class Ally:
 			shield_down -= 1
 		else:
 			shield = minf(100.0, shield + 0.03)
-		var flag = G.flag
+		var flag = sup.lead()                    # the flagship the fleet keeps station on (the Prometheus once she leads)
+		var sk: float = sup.slot_k()
 		if t <= ARRIVE_T:                        # out of slipspace: fast at first, slowing down at its station
 			var e := 1.0 - pow(1.0 - float(t) / ARRIVE_T, 3)
 			var np := start.lerp(rest, e)
@@ -241,10 +249,13 @@ class Ally:
 			var cap := 18.0
 			var look := INF
 			if flag.present and flag.alive:
-				goal = flag.position + Basis(Vector3.UP, flag.yaw) * slot
+				goal = flag.position + Basis(Vector3.UP, flag.yaw) * slot * sk
+			if repair_at != Vector3.INF:             # mending a relay
+				goal = repair_at
+				cap = 22.0
 			# the destroyers - the fastest ships in the fleet - go out ahead to meet an enemy coming at the flagship,
 			# and stand off between it and her; the cruisers keep their station on her flanks
-			if kind == 1 and hull > 35.0 and flag.present and flag.alive:
+			elif kind == 1 and hull > 35.0 and flag.present and flag.alive:
 				var ti: int = sup.nearest_alien(flag.position)
 				if ti != -2:
 					var tp: Vector3 = G.fleet.target_pos(ti)
@@ -331,7 +342,7 @@ func build() -> void:
 ## with copies of its materials, so the escorts never show the model ship's damage or its lights going out
 func _make_template(m) -> Node3D:
 	var map := {}
-	for src in [m.mat_hull, m.mat_window, m.mat_engine, m.mat_strip, m.mat_ring, m.mat_bore, m.mat_bay]:
+	for src in [m.mat_hull, m.mat_window, m.mat_engine, m.mat_strip, m.mat_ring, m.mat_bore, m.mat_bayin, m.mat_field]:
 		map[src] = src.duplicate()
 	map[m.mat_engine].set_shader_parameter("thrust", 0.55)
 	maps[m] = map
@@ -431,6 +442,8 @@ func call_in(quiet: bool = false) -> void:
 	var flag = G.flag
 	var base: Vector3 = G.meridian.position
 	var enemy: Vector3 = G.fleet.enemy_rest if G.fleet.fleet_t >= 0 else base + Vector3(10000, 0, 0)
+	if face_to != Vector3.INF:                  # (a mission says which way the fleet should face)
+		enemy = face_to
 	var d := enemy - base
 	d.y = 0.0
 	from_dir = d.normalized()
@@ -449,6 +462,11 @@ func call_in(quiet: bool = false) -> void:
 		allies.append(a)
 	called_t = 0
 	flag.reset()
+	if with_prom:                               # she takes the place astern of the Dawnbreaker, above the escorts
+		prom_rest = base - from_dir * 9500.0 - side * 3000.0 + Vector3(0, 1400, 0)
+		prom_start = prom_rest - from_dir * 16000.0
+		G.prom.reset()
+		G.titans.reset()
 	if not quiet:
 		G.main.say("Support fleet inbound: slipspace ruptures detected")
 		G.sfx.play_at("alarm", G.cam.global_position, -6.0, 1.3)
@@ -456,6 +474,19 @@ func call_in(quiet: bool = false) -> void:
 
 func active() -> bool:
 	return called_t >= 0
+
+
+## the flagship the fleet forms on: the Prometheus when she leads it, otherwise the Dawnbreaker
+func lead():
+	var p = G.prom
+	if with_prom and p.present and p.alive and not p.wrecked:
+		return p
+	return G.flag
+
+
+## how much wider the formation is round the lead (she is more than twice the Dawnbreaker's size)
+func slot_k() -> float:
+	return 2.2 if lead() == G.prom else 1.0
 
 
 func step() -> void:
@@ -483,8 +514,28 @@ func step() -> void:
 		flag.stretch = 1.0 + 4.0 * pow(maxf(0.0, 1.0 - ft / 60.0), 2)
 		if ft < 50:
 			G.main.hit_shake = maxf(G.main.hit_shake, 9.0 * (1.0 - ft / 50.0))
-	if called_t == HANDOVER and G.main.mode != "menu":
-		G.main.give_command(flag)
+	if with_prom:
+		var pr = G.prom
+		var pt := called_t - PROM_JUMP
+		if pt == 0:                                # the Prometheus: a bigger rupture, and a longer stop
+			pr.present = true
+			pr.visible = true
+			pr.yaw = flag_yaw
+			pr.position = prom_start
+			pr.speed = 0.0
+			pr.rotation = Vector3(0, flag_yaw, 0)
+			pr.reset_physics_interpolation()
+			G.sfx.play_at("jump", prom_start, 12.0, 0.45)
+			G.main.flash = maxf(G.main.flash, 0.7)
+			G.main.say("ESV PROMETHEUS has arrived")
+		if pt >= 0 and pt <= ARRIVE + 60:
+			var e := 1.0 - pow(1.0 - float(pt) / (ARRIVE + 60), 3)
+			pr.position = prom_start.lerp(prom_rest, e)
+			pr.stretch = 1.0 + 3.0 * pow(maxf(0.0, 1.0 - pt / 70.0), 2)
+			if pt < 70:
+				G.main.hit_shake = maxf(G.main.hit_shake, 12.0 * (1.0 - pt / 70.0))
+	if called_t == HANDOVER + (PROM_JUMP - FLAG_JUMP if with_prom else 0) and G.main.mode != "menu":
+		G.main.give_command(G.prom if with_prom else flag)
 
 
 ## the nearest alien ship to p (-1 the carrier, 0.. an escort, -2 none)
@@ -492,14 +543,41 @@ func nearest_alien(p: Vector3) -> int:
 	var f = G.fleet
 	var best := -2
 	var bd := 1e18
-	for i in range(-1, f.escorts.size()):
-		if not f.target_ok(i):
+	for i in f.target_ids():
+		if not f.target_hurtable(i):
 			continue
 		var d: float = p.distance_squared_to(f.target_pos(i))
 		if d < bd:
 			bd = d
 			best = i
 	return best
+
+
+## the shipyard sends out a new ship for one the fleet has lost (the first lost, in the order of ALLIES): it starts at
+## `at`, already out of the slips, and takes its old station. Returns its name ("" = none lost).
+func replace_lost(at: Vector3, yw: float) -> String:
+	for i in allies.size():
+		var old: Ally = allies[i]
+		if old.alive or not old.present or old.boom_t < 60:
+			continue
+		var row: Array = []
+		for r in ALLIES:
+			if r[1] == old.name:
+				row = r
+		if row.is_empty():
+			continue
+		old.node.queue_free()
+		var a := _make_ally(row)
+		a.present = true
+		a.t = ARRIVE + 1
+		a.position = at
+		a.yaw = yw
+		a.node.visible = true
+		a.node.position = at
+		a.node.reset_physics_interpolation()
+		allies[i] = a
+		return a.name
+	return ""
 
 
 ## where the camera looks while the fleet arrives: from the side of the arrival path
@@ -515,7 +593,7 @@ func camera_view() -> Array:
 func sync() -> void:
 	var now := G.tick / 60.0
 	for a in allies:
-		if not a.present:
+		if not a.present or a.kind == 2:            # (the Titans: titans.gd)
 			continue
 		var vis: bool = a.alive or a.boom_t < 2
 		a.node.visible = vis
@@ -548,7 +626,7 @@ func glow(fx) -> void:
 	if ft >= 0 and ft <= 80:
 		fx.jump_flash(flag_start, ft, 2.2)
 	for a in allies:
-		if not a.present:
+		if not a.present or a.kind == 2:
 			continue
 		if a.t <= 80:
 			fx.jump_flash(a.start, a.t, 0.75 if a.kind == 0 else 0.4)
@@ -587,9 +665,12 @@ func glow(fx) -> void:
 
 func reset() -> void:
 	for a in allies:
-		a.node.queue_free()
+		if a.kind != 2:                            # (the Titans are titans.gd's)
+			a.node.queue_free()
 	allies.clear()
 	called_t = -1
+	with_prom = false
+	face_to = Vector3.INF
 
 
 func _exit_tree() -> void:

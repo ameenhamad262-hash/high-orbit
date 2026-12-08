@@ -28,6 +28,28 @@ func run(main, scene: String) -> void:
 			for b in sp.sky_bodies:
 				b[0].visible = false
 	match scene:
+		"pdgame":                                 # a close look at a point-defence mount (i=) on a ship in the running game
+			m.start_free()
+			G.support.call_in(true)
+			steps(700)
+			var sh = G.flag if m._test.get("ship", "flag") == "flag" else G.meridian
+			var tu = sh.turrets[int(m._test.get("i", "4"))]
+			var at: Vector3 = sh.lw(tu.pivot())
+			var off := Vector3(float(m._test.get("ox", "30")), float(m._test.get("oy", "14")), float(m._test.get("oz", "40")))
+			G.cam.override_pose = [sh.lw(tu.pivot() + off), at]
+			steps(2)
+		"admin":                                  # the admin panel open over a battle (run with the argument admin)
+			m.start_free()
+			G.support.call_in(true)
+			steps(400)
+			G.admin_panel.god = true
+			G.admin_panel._do("group", 0)
+			steps(int(m._test.get("n", "600")))
+			var hull_ok: bool = G.war.hull >= 100.0
+			G.admin_panel._do("kill", 0)
+			steps(200)
+			printerr("TEST admin: hostiles after kill ", G.fleet.hostiles_left(), " god kept hull ", hull_ok, " war ", G.war.ship_name)
+			G.admin_panel.toggle()
 		"zone":                                   # a look at one of the map's places: z= index, d= distance, az= el= degrees
 			m.start_free()
 			steps(30)
@@ -39,7 +61,90 @@ func run(main, scene: String) -> void:
 			var eye := zp + Vector3(sin(az) * cos(el), sin(el), cos(az) * cos(el)) * dd
 			G.cam.override_pose = [eye, zp + Vector3(0, float(m._test.get("fy", "0")), 0)]
 			G.hud.show_hud = false
+			if m._test.has("hits"):               # light up the relay's shield
+				var st = G.stations
+				var sv = st.sites[st.site_of_zone(zi)]
+				for k in int(m._test["hits"]):
+					var d := G.rand_dir()
+					st.ripple(sv, sv.position + Vector3(d.x * sv.radii.x, d.y * sv.radii.y, d.z * sv.radii.z))
+					steps(3)
 			steps(2)
+		"yard":                                   # Othrys from a point in the yard's own space: e=x,y,z eye, l=x,y,z look
+			m.start_free()
+			steps(30)
+			var ev: PackedStringArray = m._test.get("e", "0,3000,12000").split(",")
+			var lv: PackedStringArray = m._test.get("l", "0,0,0").split(",")
+			var eye: Vector3 = G.theatre.yard_point(Vector3(float(ev[0]), float(ev[1]), float(ev[2])))
+			var look: Vector3 = G.theatre.yard_point(Vector3(float(lv[0]), float(lv[1]), float(lv[2])))
+			G.cam.override_pose = [eye, look]
+			G.hud.show_hud = false
+			if m._test.has("hits"):               # light up the shields: bolts from all round
+				var st = G.stations
+				for k in int(m._test["hits"]):
+					var si: int = int(m._test.get("site", "0"))
+					var sv = st.sites[si]
+					var d := G.rand_dir()
+					d.y *= 0.4
+					var w: Vector3 = sv.position + sv.basis * Vector3(d.x * sv.radii.x, d.y * sv.radii.y, d.z * sv.radii.z)
+					st.ripple(sv, w)
+					if m._test.has("inner"):
+						sv.shield = 0.0
+						sv.down_t = 600
+			if m._test.has("hide"):               # hide=0 the whole yard, or a child index of the yard node
+				var hv := int(m._test["hide"])
+				if hv < 0:
+					G.theatre.roots[0].visible = false
+				else:
+					for yc in G.theatre.yard.yard.get_children():
+						if yc.get_index() >= hv:
+							yc.visible = false
+			if m._test.has("dbg"):
+				for n in G.get_tree().root.find_children("*", "GeometryInstance3D", true, false):
+					var gi := n as GeometryInstance3D
+					if gi.is_visible_in_tree():
+						var ab: AABB = gi.get_aabb()
+						var sc: Vector3 = gi.global_transform.basis.get_scale()
+						var big: float = (ab.size * sc).length()
+						if big > float(m._test.get("dbg", "30000")):
+							print("BIG ", gi.get_path(), " ", ab.size, " scale ", sc)
+			steps(int(m._test.get("wait", "2")))
+		"stations":                               # relay repairs, then an attack on the yard (its shields, platforms)
+			m.start_free()
+			G.support.call_in(true)
+			steps(600)
+			var th = G.theatre
+			var st = G.stations
+			th.jump_i = 5
+			th._jump()
+			steps(120)
+			var rs = st.sites[st.site_of_zone(5)]
+			rs.hull = 40.0
+			rs.shield = 0.0
+			rs.calm = 0
+			steps(int(m._test.get("fix", "1500")))
+			print("TEST relay ", rs.name, " hull ", roundi(rs.hull), " shield ", roundi(rs.shield), " repairer ",
+				rs.repairer.name if rs.repairer != null else "-", " linked here ", st.linked(G.war.position))
+			th.jump_i = 0
+			th._jump()
+			steps(200)
+			var fl = G.fleet
+			fl.enemy_start = th.yard_point(Vector3(-16000, 600, -17000))
+			fl.enemy_rest = th.yard_point(Vector3(-4000, 400, -7400))
+			fl.start_fleet([0, 0, 0, 0, 1, 1], false)
+			for e in fl.escorts:
+				e.post = st.sites[0].position
+				e.post_on = true
+				e.post_ax = th.yard.SHIELD_R.x + 2600.0
+				e.post_az = th.yard.SHIELD_R.z + 2600.0
+				e.post_yaw = th.yard.YAW
+			var n := int(m._test.get("n", "2400"))
+			for k in n:
+				m.step()
+				if k % 600 == 0:
+					print("TEST yard t ", k, " ", st.status(0), " hostiles ", fl.hostiles_left(), " kills ", fl.kills,
+						" bolts ", G.combat.bolts.size(), " in_yard ", st.in_yard)
+			G.cam.override_pose = [th.yard_point(Vector3(-2500, 2600, -13000)), th.yard_point(Vector3(-1500, 0, 0))]
+			G.hud.show_hud = false
 		"map":                                    # the tactical map open (dest=, jump=1 jumps there first)
 			m.start_free()
 			G.support.call_in(true)
@@ -227,6 +332,110 @@ func run(main, scene: String) -> void:
 						" hull ", snappedf(pl.craft.hull, 0.01), " shards ", G.wing.count(1, true))
 			if m._test.get("quit", "") == "1":
 				m.get_tree().quit()
+		"launch":                                 # mission 9's launch cutscene, at= frames into it
+			m.start_mission(8, 2)
+			var mi = G.mission
+			var n := 0
+			while mi.phase < 1 and n < 3000:
+				_bot(n, 8)
+				m.step()
+				n += 1
+			mi.prom_pct = 100.0
+			n = 0
+			while not G.cut.active and n < 4000:
+				G.fleet.dmg_mul = 0.0
+				m.step()
+				n += 1
+			for i in int(m._test.get("at", "100")):
+				m.step()
+			print("TEST cutscene shot ", G.cut.i, " frame ", G.cut.f, " active ", G.cut.active)
+		"demo":                                   # the admin panel's buttons: do=id,id..  n= frames after
+			var ap = G.admin_panel
+			for id in str(m._test.get("do", "")).split(","):
+				if id.begins_with("level"):
+					ap.pick_level = int(id.substr(5))
+				elif id.begins_with("w"):
+					for k in int(id.substr(1)):
+						m.step()
+				else:
+					ap._do(id, 0)
+				for k in 2:
+					m.step()
+			for i in int(m._test.get("n", "600")):
+				m.step()
+			var mi = G.mission
+			print("TEST demo mode ", m.mode, " mission ", mi.info().get("id", ""), " phase ", mi.phase, " result '", mi.result,
+				"' war ", G.war.ship_name if G.war != null else "-", " cut ", G.cut.active, " shot ", G.cut.i,
+				" aliens ", G.fleet.hostiles_left(), " held ", G.fleet.held.size(), " no_enemies ", G.no_enemies,
+				" stage ", G.theatre.yard.stage if G.theatre.yard != null else -1)
+		"jumpcut":                                # GATHERING OF TITANS: the fleet jumps for Tartarus, at= frames in
+			m.start_mission(13)
+			var mi = G.mission
+			for n in 800:
+				G.fleet.dmg_mul = 0.0
+				m.step()
+			mi.prom_bar = 100.0
+			mi.phase = 1
+			mi.wave = 3
+			mi._obj(0, 1)
+			mi.jump_ready = true
+			mi.go_tartarus()
+			for i in int(m._test.get("at", "100")):
+				m.step()
+			print("TEST cutscene shot ", G.cut.i, " frame ", G.cut.f, " active ", G.cut.active)
+		"finale":                                 # TITANOMACHY: the Throne falls, at= frames in
+			m.start_mission(14, 2)
+			var mi = G.mission
+			var n := 0
+			while (mi.phase < 1 or G.cut.active) and n < 4000:
+				G.fleet.dmg_mul = 0.0
+				m.step()
+				n += 1
+			for q in G.tartarus.parts:
+				if q.kind != "throne" and q.kind != "eye":
+					q.alive = false
+					if q.node != null and q.kind != "bastion":
+						q.node.visible = false
+			for q in G.tartarus.parts:
+				if q.kind == "eye":
+					G.tartarus._hurt(q, 99999.0, q.pos, true)
+			n = 0
+			while not G.cut.active and n < 200:
+				m.step()
+				n += 1
+			for i in int(m._test.get("at", "100")):
+				m.step()
+			print("TEST cutscene shot ", G.cut.i, " frame ", G.cut.f, " active ", G.cut.active, " result ", mi.result)
+		"promtest":                               # the Prometheus under command: drop= the Titans, fire= PYRPHOROS (frames)
+			m.start_free()
+			var P = G.prom
+			P.present = true
+			P.visible = true
+			P.alive = true
+			P.yaw = PI / 2
+			P.position = Vector3(-26000, 0, 1500)
+			P.rotation = Vector3(0, P.yaw, 0)
+			P.reset_physics_interpolation()
+			G.meridian.position = Vector3(-14000, 1500, 14000)
+			m.give_command(P)
+			G.titans.register()
+			if m._test.get("fleet", "1") == "1":
+				G.fleet.start_fleet()
+			var drop := int(m._test.get("drop", "-1"))
+			var fire := int(m._test.get("fire", "-1"))
+			for i in int(m._test.get("n", "300")):
+				if i == drop:
+					G.titans.drop_all()
+				if i == fire:
+					P.start_cannon()
+				m.step()
+			print("TEST titans: ", G.titans.titans.map(func(t): return t.state + " %.2f" % t.fins), " hostiles ", G.fleet.escorts.filter(func(e): return e.alive).size(),
+				" carrier ", G.fleet.enemy_hull)
+			if m._test.has("eye"):
+				var ev: PackedStringArray = str(m._test["eye"]).split(",")
+				var lv: PackedStringArray = str(m._test.get("look", "0,0,0")).split(",")
+				G.cam.override_pose = [P.lw(Vector3(float(ev[0]), float(ev[1]), float(ev[2]))), P.lw(Vector3(float(lv[0]), float(lv[1]), float(lv[2])))]
+				G.cam.step()
 		"probe":                                  # prints the state of the battle now and then (to find problems)
 			m.start_jump()
 			for i in int(m._test.get("n", "3000")):
@@ -419,7 +628,7 @@ func run(main, scene: String) -> void:
 					if lv == 0 and mi.tut_step != shown:
 						shown = mi.tut_step
 						print("  training step ", shown, " at ", n)
-					if n % 1200 == 0:
+					if n % int(m._test.get("every", "1200")) == 0:
 						printerr("  L", lv + 1, " ms ", Time.get_ticks_msec(), " t ", n, " phase ", mi.phase, " war ", G.war.ship_name, " hull ", roundi(G.war.hull),
 							" hostiles ", f.hostiles_left(), " kills ", f.kills, " timer '", mi.timer_text, "'",
 							(" pilot %s kills %d downs %d '%s'" % [G.pilot.stage, G.wing.player_kills, G.pilot.downs, mi.pilot_text()]) if G.pilot.active else "")
@@ -514,6 +723,11 @@ func _bot(n: int, lv: int) -> void:
 		var site: int = 1 if mi.phase == 1 else 0
 		if war.position.distance_to(G.theatre.zone_pos(site)) > 60000.0 and G.theatre.jump_block() == "":
 			G.theatre.start_jump(site)
+	if mi.goal_zone >= 0 and n % 60 == 0 and G.theatre.jump_t < 0 \
+			and war.position.distance_to(G.theatre.zone_pos(mi.goal_zone)) > 60000.0 and G.theatre.jump_block() == "":
+		G.theatre.start_jump(mi.goal_zone)
+	if mi.jump_ready:
+		mi.go_tartarus()
 	if lv == 0:                                  # the training steps: do what each one asks
 		match mi.tut_step:
 			0:
@@ -544,6 +758,8 @@ func _bot(n: int, lv: int) -> void:
 		var dy := angle_difference(war.yaw, war.yaw_to(f.target_pos(gt)))
 		war.yaw += clampf(dy, -war.turn_rate, war.turn_rate)      # no faster than a player can turn her
 		war.speed = lerpf(war.speed, 5.0, 0.02)
+		if war == G.prom:                         # PYRPHOROS fires dead ahead: get level with the target
+			war.climb = clampf((f.target_pos(gt).y - war.position.y) * 0.004, -3.0, 3.0)
 		if n % 70 == 0:
 			c.fire_salvo()
 		if n % 150 == 20:
@@ -643,6 +859,38 @@ func _viewer() -> void:
 					var k := (0 if b.pos.x < 0.0 else 2) + (0 if b.pos.z > -60.0 else 1)
 					for i in 90:
 						b.update(tg[k], 1e9)
+		"prometheus":                                 # ESV PROMETHEUS (her node is scaled by 7)
+			var f = G.prom
+			f.present = true
+			f.visible = true
+			f.alive = true
+			f.yaw = yw
+			f.position = Vector3.ZERO
+			f.rotation = Vector3(0, yw, 0)
+			f.thrust_vis = float(t.get("thrust", "0.5"))
+			G.war = f
+			G.space.set_ship_scale(7.0)
+			subject = f
+			size = 7000.0
+			var TB = preload("res://scripts/titan_build.gd")      # her twelve Titans, clamped under her
+			var ms: Array = TB.meshes(TB.materials())
+			var slots: Array = f.builder.titan_slots()
+			for i in slots.size():
+				var tn: Node3D = TB.make(ms, i, float(t.get("fins", "0")))
+				tn.position = slots[i][0] + Vector3(0, -float(t.get("drop", "0")), 0)
+				tn.scale = Vector3.ONE / 7.0
+				f.add_child(tn)
+			if t.has("charge"):
+				f.cannon_charge = float(t["charge"])
+				f.mat_ring.set_shader_parameter("charge", f.cannon_charge)
+				f.mat_bore.set_shader_parameter("charge", f.cannon_charge)
+		"titan":                                      # a Titan destroyer: fins= 0 (in their slots) .. 1 (out)
+			var TB = preload("res://scripts/titan_build.gd")
+			var ms: Array = TB.meshes(TB.materials())
+			subject = TB.make(ms, int(t.get("i", "0")), float(t.get("fins", "1")))
+			m.add_child(subject)
+			subject.rotation = Vector3(0, yw, 0)
+			size = 600.0
 		"destroyer":                                  # the Lance class destroyer (the model the support fleet copies)
 			var dd = G.dd_proto
 			dd.present = true
@@ -772,6 +1020,11 @@ func _viewer() -> void:
 				subject.position = Vector3(float(pp[0]), float(pp[1]), float(pp[2]))
 			size = pv.size
 	G.cam.director = false
+	m.get_tree().physics_interpolation = false     # (otherwise the turret MultiMeshes wait for a physics step to show)
+	for sh in [G.flag, G.meridian, G.dd_proto, G.prom]:   # point-defence turrets at rest point forward (aim = n until they update)
+		for k in 80:
+			for i in sh.turrets.size():
+				sh.turrets[i].update(null, false, i)
 	if size < 100.0:
 		G.cam.near = size * 0.004
 	var az := float(t.get("az", "0.6"))
@@ -795,6 +1048,18 @@ func _viewer() -> void:
 	for i in 3:
 		m.render_sync()
 	G.cam.step()
+	if t.has("eye2"):                             # a camera path: from eye to eye2 (and focus to focus2), frames= pictures
+		var e2: PackedStringArray = str(t["eye2"]).split(",")
+		var f2: PackedStringArray = str(t.get("focus2", t.get("focus", "0,0,0"))).split(",")
+		var eye_b: Vector3 = subject.global_transform * Vector3(float(e2[0]), float(e2[1]), float(e2[2]))
+		var focus_b: Vector3 = subject.global_transform * Vector3(float(f2[0]), float(f2[1]), float(f2[2]))
+		var nf := int(t.get("frames", "24"))
+		var poses: Array = []
+		for i in nf:
+			var k := float(i) / maxf(nf - 1, 1)
+			k = k * k * (3.0 - 2.0 * k)
+			poses.append([eye.lerp(eye_b, k), focus.lerp(focus_b, k)])
+		m.set_meta("poses", poses)
 
 
 func _key(code: int) -> InputEventKey:

@@ -5,6 +5,7 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_back, diffuse_burley, shadows_disabled;
 
 uniform float cloud_seed = 4.0;
+uniform vec3 tint : source_color = vec3(1.0);         // Tartarus: violet storm bands
 uniform vec3 sun_world = vec3(-0.5, 0.33, 0.66);
 varying vec3 sp;
 
@@ -57,7 +58,7 @@ void fragment() {
 	float belt = 0.85 + 0.2 * smoothstep(0.0, 0.25, lat) - 0.25 * smoothstep(0.25, 0.4, lat) * (1.0 - smoothstep(0.5, 0.7, lat));
 	float a = smoothstep(0.52, 0.68, d * belt);
 	float day = dot(NORMAL, normalize((VIEW_MATRIX * vec4(sun_world, 0.0)).xyz));
-	ALBEDO = vec3(0.95, 0.96, 0.98) * (0.85 + 0.15 * d) * mix(0.04, 1.0, smoothstep(-0.18, 0.08, day));
+	ALBEDO = tint * vec3(0.95, 0.96, 0.98) * (0.85 + 0.15 * d) * mix(0.04, 1.0, smoothstep(-0.18, 0.08, day));
 	ROUGHNESS = 1.0;
 	SPECULAR = 0.0;
 	ALPHA = a * 0.96;

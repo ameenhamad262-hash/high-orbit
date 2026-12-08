@@ -62,6 +62,7 @@ func _ready() -> void:
 	G.main = self
 	randomize()
 	var t0 := Time.get_ticks_msec()
+	G.admin = bool(ProjectSettings.get_setting("high_orbit/admin", false)) or "admin" in OS.get_cmdline_user_args()
 	G.profile = Profile.new()
 	G.profile.load_file()
 	quality = G.profile.quality
@@ -80,7 +81,11 @@ func _ready() -> void:
 	G.flag.setup(1)
 	G.flag.name = "Dawnbreaker"
 	add_child(G.flag)
-	G.ships = [G.meridian, G.flag]
+	G.prom = Warship.new()
+	G.prom.setup(3)
+	G.prom.name = "Prometheus"
+	add_child(G.prom)
+	G.ships = [G.meridian, G.flag, G.prom]
 	G.dd_proto = Warship.new()
 	G.dd_proto.setup(2)
 	G.dd_proto.name = "DestroyerModel"
@@ -99,25 +104,38 @@ func _ready() -> void:
 	add_child(G.sfx)
 	G.mission = Mission.new()
 	add_child(G.mission)
+	G.cut = preload("res://scripts/cutscene.gd").new()
+	add_child(G.cut)
 	G.sfx.build()
 	G.space.build()
 	G.fx.build()
 	G.meridian.build()
 	G.flag.build()
+	G.prom.build()
 	G.dd_proto.build()
 	G.meridian.sync_visuals()
 	G.dd_proto.present = true                    # place its turrets and guns once, then hide it again
 	G.dd_proto.sync_visuals()
 	G.dd_proto.present = false
 	G.support.build()
+	G.titans = preload("res://scripts/titans.gd").new()
+	add_child(G.titans)
+	G.titans.build()
 	G.fleet.build()
+	G.tartarus = preload("res://scripts/tartarus.gd").new()
+	add_child(G.tartarus)
 	G.theatre = preload("res://scripts/theatre.gd").new()
 	add_child(G.theatre)
 	G.theatre.build()
+	G.stations = preload("res://scripts/stations.gd").new()
+	add_child(G.stations)
+	G.stations.build()
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	G.hud = Hud.new()
 	layer.add_child(G.hud)
+	G.dialog = preload("res://scripts/dialog.gd").new()
+	layer.add_child(G.dialog)
 	G.mapview = preload("res://scripts/map_view.gd").new()
 	layer.add_child(G.mapview)
 	var menu_layer := CanvasLayer.new()
@@ -128,6 +146,12 @@ func _ready() -> void:
 	G.menu = Menu.new()
 	menu_layer.add_child(G.menu)
 	G.menu.visible = false
+	if G.admin:
+		var admin_layer := CanvasLayer.new()
+		admin_layer.layer = 6
+		add_child(admin_layer)
+		G.admin_panel = preload("res://scripts/admin.gd").new()
+		admin_layer.add_child(G.admin_panel)
 	G.space.set_quality(quality)
 	G.profile.apply()
 	G.cam.snap()
@@ -157,15 +181,21 @@ func step() -> void:
 	for sh in G.ships:
 		sh.step()
 	G.support.step()
+	G.titans.step()
+	G.tartarus.step()
 	G.theatre.step()
+	G.stations.step()
 	G.combat.step()
 	G.pilot.step()
 	G.wing.step()
 	G.mission.step()
+	G.cut.step()
 	G.fx.step()
 	G.cam.step()
 	G.pilot.render()
 	G.space.follow()
+	if G.admin_panel != null:
+		G.admin_panel.step()
 	G.sfx.step()
 
 
@@ -176,6 +206,8 @@ func render_sync() -> void:
 		sh.sync_visuals()
 	G.fleet.sync()
 	G.support.sync()
+	G.titans.sync()
+	G.stations.sync()
 	G.wing.sync()
 	var fx = G.fx
 	fx.begin_frame(G.cam)
@@ -183,6 +215,8 @@ func render_sync() -> void:
 		sh.glow(fx)
 	G.fleet.glow(fx)
 	G.support.glow(fx)
+	G.titans.glow(fx)
+	G.tartarus.glow(fx)
 	G.theatre.glow(fx)
 	G.combat.draw(fx)
 	G.wing.draw(fx)
@@ -371,6 +405,11 @@ func call_support() -> void:
 	if G.support.active():
 		say("The support fleet is already here")
 		return
+	if not G.stations.linked(G.war.position):
+		say("No relay link: the call cannot get through. Get within 450 km of a live relay or the shipyard")
+		return
+	if mode == "free":                            # once she is launched (mission 9), the Prometheus comes too
+		G.support.with_prom = G.profile.prom_ready()
 	G.support.call_in()
 	G.cam.director = true
 
@@ -403,8 +442,15 @@ func give_command(s) -> void:
 func reset_all() -> void:
 	if G.pilot != null:
 		G.pilot.end()
+	if G.cut != null and G.cut.active:
+		G.cut.active = false
+		G.cam.override_pose = null
+	if G.dialog != null:
+		G.dialog.clear()
 	G.fleet.reset()
 	G.support.reset()
+	G.titans.reset()
+	G.tartarus.reset()
 	fire_t = -1
 	show_on = false
 	show_phase = 0
@@ -420,6 +466,7 @@ func reset_all() -> void:
 	G.space.set_ship_scale(1.0)
 	G.combat.reset()
 	G.theatre.reset()
+	G.stations.reset()
 	G.wing.reset()
 	G.fx.reset()
 	G.cam.director = false
@@ -493,6 +540,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if G.menu.visible or mode == "menu":
 		return
+	if G.cut != null and G.cut.active:            # a cutscene: ESC skips it, ENTER or SPACE moves the lines on
+		if event is InputEventKey and event.pressed and not event.echo:
+			match (event as InputEventKey).keycode:
+				KEY_ESCAPE:
+					G.cut.skip()
+				KEY_ENTER, KEY_KP_ENTER, KEY_SPACE:
+					G.dialog.advance()
+		get_viewport().set_input_as_handled()
+		return
 	var free := mode == "free"
 	if event is InputEventKey:
 		var k := event as InputEventKey
@@ -525,7 +581,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				G.combat.broadside_hot = false
 				G.menu.open_pause()
 			KEY_ENTER, KEY_KP_ENTER:
-				if free:
+				if G.dialog.showing():
+					G.dialog.advance()
+				elif free:
 					typing = true
 					cmd = ""
 					G.combat.guns_hot = false
@@ -558,9 +616,20 @@ func _unhandled_input(event: InputEvent) -> void:
 				G.combat.fire_warhead()
 			KEY_SPACE:
 				G.war.start_cannon()
+			KEY_Z:
+				if G.war == G.prom:
+					if k.shift_pressed:
+						var nr: int = G.titans.recall_all()
+						say("%d Titans returning to their clamps" % nr if nr > 0 else "No Titans out")
+					else:
+						var nd: int = G.titans.drop_all()
+						say("Titans away: %d dropping" % nd if nd > 0 else "No Titans in their clamps")
+					action("titans")
 			KEY_J:
 				if free:
 					start_jump()
+				elif G.mission.jump_ready:
+					G.mission.go_tartarus()
 			KEY_U:
 				if free or G.mission.allow_support:
 					call_support()
@@ -673,6 +742,21 @@ func _process(delta: float) -> void:
 		_watch_frame_rate(delta)
 		return
 	_test_frames += 1
+	var poses: Array = get_meta("poses", [])
+	if poses.size() > 0 and _test_frames >= int(_test.get("wait", "8")):   # a camera path: one picture per pose
+		var k := _test_frames - int(_test.get("wait", "8"))
+		var i := k / 3
+		if i >= poses.size():
+			get_tree().quit()
+			return
+		if k % 3 == 0:
+			G.cam.override_pose = poses[i]
+			G.cam.step()
+		elif k % 3 == 2:
+			var path: String = str(_test["shot"]).replace(".png", "_%02d.png" % i)
+			get_viewport().get_texture().get_image().save_png(path)
+			print("TEST saved ", path)
+		return
 	if _test_frames == int(_test.get("wait", "8")):
 		if _test["shot"] != "none":
 			var img := get_viewport().get_texture().get_image()

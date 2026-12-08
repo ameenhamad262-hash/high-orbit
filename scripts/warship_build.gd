@@ -10,6 +10,7 @@ extends RefCounted
 ## dark gaps between them, and every plate gets its own random number, so the hull shader paints each one differently.
 
 const MeshKit = preload("res://scripts/mesh_kit.gd")
+const BayBuild = preload("res://scripts/bay_build.gd")
 
 # z, deck half-width, deck y, beam (half-width), upper knuckle y, lower knuckle y, keel half-width, keel y,
 # gun channel half-width, gun channel depth
@@ -63,6 +64,7 @@ var strip_y := [-46.0, 36.0]
 var rail_collar_z := 418.0
 var ext_gun := true                             # the Meridian's main gun lies on the deck, in a channel
 var open_bays := false                          # the hangar doors on the flanks are open, working bays (the cruisers)
+var holes: Array = []                           # the openings cut in the plating (bay_build.gd; hull.gdshader holes[])
 
 var war                          # the warship node (its turrets, guns and pods are placed before the hull is built)
 var keep_out: Array = []         # boxes (sketch space) where no small parts may go
@@ -445,6 +447,14 @@ func hull_fittings(kit: MeshKit) -> void:
 	var hl := hangar_size.y * 0.5 - 5.0
 	for s in [-1, 1]:
 		for z in hangar_z:                        # hangar doors on the flanks
+			if open_bays:                          # an open bay: a real room behind a hole in the plating
+				var fwd: bool = z == hangar_z[hangar_z.size() - 1]      # the front bay launches, the back one recovers
+				var w := hangar_size.y - 10.0
+				var h := hangar_size.x - 8.0
+				BayBuild.opening(kit, holes, Vector3(s * hp(3, z), hangar_y, z), Vector3(0, 0, 1), Vector3(-s, 0, 0), w, h,
+					{"style": "hangar" if fwd else "recovery", "hall": Vector2(w + 8.0, h + 8.0), "depth": 52.0, "rim": 3.0,
+					"craft": 3.0})
+				continue
 			kit.use("hull")
 			kit.kind = 2.0
 			kit.paint(170, 176, 186)
@@ -454,18 +464,10 @@ func hull_fittings(kit: MeshKit) -> void:
 			kit.translate(s * 1.8, 0, 0)
 			var x := 0.0
 			var n := Vector3(s, 0, 0)
-			if open_bays:                          # an open bay: the room behind it is drawn by the bay shader
-				var fwd: bool = z == hangar_z[hangar_z.size() - 1]      # the front door launches, the back one recovers
-				var bl := Vector3(x, hh, -hl * s)
-				var br := Vector3(x, hh, hl * s)
-				bay_face(kit, bl, br, Vector3(x, -hh, hl * s), Vector3(x, -hh, -hl * s), n, 160.0, 0.0 if fwd else 1.0,
-					0.0 if fwd else 1.0)
-				kit.use("hull")
-			else:
-				kit.kind = 5.0
-				kit.paint(150, 156, 166)
-				kit.quad(Vector3(x, -hh, -hl), Vector3(x, -hh, hl), Vector3(x, hh, hl), Vector3(x, hh, -hl), n,
-					Vector2(0, hh * 2), Vector2(hl * 2, hh * 2), Vector2(hl * 2, 0), Vector2(0, 0))
+			kit.kind = 5.0                         # a closed door
+			kit.paint(150, 156, 166)
+			kit.quad(Vector3(x, -hh, -hl), Vector3(x, -hh, hl), Vector3(x, hh, hl), Vector3(x, hh, -hl), n,
+				Vector2(0, hh * 2), Vector2(hl * 2, hh * 2), Vector2(hl * 2, 0), Vector2(0, 0))
 			kit.pop()
 	if not ext_gun:
 		return
@@ -477,24 +479,6 @@ func hull_fittings(kit: MeshKit) -> void:
 		kit.translate(0, -48, -280 + k * 95)
 		kit.box(34, 4, 12, 24, MeshKit.FC_ALL - MeshKit.FC_BOT)
 		kit.pop()
-	kit.kind = 0.0
-
-
-## A hangar opening: a flat face whose room is drawn by the bay shader. Corners bottom-left, bottom-right, top-right,
-## top-left (seen from outside); depth in units; style 0 hangar bay, 0.5 launch tube, 1 recovery bay; hue 0 white,
-## 1 amber. The face's size goes in UV2 and the rest in the vertex colour (see bay.gdshader).
-func bay_face(kit: MeshKit, bl: Vector3, br: Vector3, tr: Vector3, tl: Vector3, out: Vector3, depth: float,
-		style: float, hue: float) -> void:
-	kit.use("bay")
-	var keep_tint := kit.tint
-	var keep_auto := kit.auto_seed
-	kit.auto_seed = false
-	kit.seed = bl.distance_to(br)
-	kit.kind = bl.distance_to(tl)
-	kit.tint = Color(depth / 1000.0, style, hue)
-	kit.quad(bl, br, tr, tl, out, Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1))
-	kit.tint = keep_tint
-	kit.auto_seed = keep_auto
 	kit.kind = 0.0
 
 
@@ -557,20 +541,19 @@ func turret_mounts(kit: MeshKit) -> void:
 	for t in war.turrets:
 		var p := Vector3(t.pos.x, -t.pos.y, t.pos.z)          # back to sketch space
 		var n := Vector3(t.n.x, -t.n.y, t.n.z)
-		kit.paint(150, 156, 168)
-		kit.push()
-		kit.translate(p.x - n.x * 4, p.y - n.y * 4, p.z - n.z * 4)      # a low plinth, sunk into the hull
-		if absf(n.x) > 0.5:
-			kit.box(12, 22, 22, 24)
-		else:
-			kit.box(22, 12, 22, 24)
-		kit.pop()
-		kit.paint(175, 182, 194)
-		kit.push()                                # the ring the turret turns on
-		kit.translate(p.x, p.y, p.z)
+		kit.paint(146, 152, 164)
+		kit.push()                                # a round barbette, sunk into the plating and narrowing upwards
+		kit.translate(p.x - n.x * 0.7 * t.s, p.y - n.y * 0.7 * t.s, p.z - n.z * 0.7 * t.s)
 		kit.rotate_y(atan2(n.x, n.z))
 		kit.rotate_x(-asin(clampf(n.y, -1, 1)))
-		kit.cyl(2.3 * t.s, 1.9 * t.s, 0.9 * t.s, 14, 24)
+		kit.cyl(2.2 * t.s, 1.75 * t.s, 1.25 * t.s, 20, 24)
+		kit.pop()
+		kit.paint(112, 118, 130)
+		kit.push()                                # the dark ring the turret turns on
+		kit.translate(p.x + n.x * 0.55 * t.s, p.y + n.y * 0.55 * t.s, p.z + n.z * 0.55 * t.s)
+		kit.rotate_y(atan2(n.x, n.z))
+		kit.rotate_x(-asin(clampf(n.y, -1, 1)))
+		kit.cyl(1.8 * t.s, 1.8 * t.s, 0.14 * t.s, 20, 24)
 		kit.pop()
 	kit.kind = 0.0
 
@@ -1161,37 +1144,54 @@ func build_laser_head(kit: MeshKit, s: float) -> void:
 
 ## a point-defence gun turret head (size 1), pointing along +z: an angular house with a sensor on the roof and two
 ## rotary cannons of three barrels each
+## A point-defence mount (close-in weapon system): a rounded armoured housing that turns and lifts as one, a radar
+## dome on its back, an ammunition drum on its flank and a mantlet at the front where the gun comes out. Built round
+## its pivot, which sits above the barbette (warship.gd puts it there); the gun itself is build_turret_gun.
 func build_turret_head(kit: MeshKit) -> void:
 	kit.use("hull")
 	kit.kind = 2.0
-	kit.paint(175, 182, 194)
-	kit.push()
-	kit.translate(0, 0, -0.9)
-	kit.taper(2.1, 1.4, 1.5, 0.8, 1.9, 20)
+	kit.paint(178, 184, 196)
+	var body := PackedVector2Array([Vector2(0.02, -1.25), Vector2(0.55, -1.18), Vector2(0.92, -0.86), Vector2(1.04, -0.25),
+		Vector2(1.0, 0.4), Vector2(0.78, 0.82), Vector2(0.42, 1.02), Vector2(0.02, 1.08)])
+	kit.lathe(body, 20, true)
+	kit.paint(214, 220, 230)
+	kit.push()                                    # the radar dome on its back
+	kit.translate(0, -0.98, -0.55)
+	kit.lathe(PackedVector2Array([Vector2(0.02, -0.46), Vector2(0.32, -0.34), Vector2(0.46, 0.0), Vector2(0.32, 0.34),
+		Vector2(0.02, 0.46)]), 14, true)
 	kit.pop()
-	kit.paint(200, 206, 218)
-	kit.push()
-	kit.translate(0, -0.62, -0.4)
-	kit.box(0.6, 0.3, 0.7, 16)
+	kit.paint(140, 146, 158)
+	kit.push()                                    # the ammunition drum on its flank
+	kit.translate(1.02, 0.15, -0.35)
+	kit.box(0.42, 0.75, 1.05, 16)
+	kit.pop()
+	kit.push()                                    # the mantlet the gun comes through
+	kit.translate(0, 0.12, 0.85)
+	kit.cyl(0.5, 0.42, 0.32, 16, 16)
 	kit.pop()
 	kit.kind = 0.0
+
+
+## the rotary gun: six barrels round a spinning axis, a drum at the back and a shroud near the muzzles
+## (a separate mesh: warship.gd spins it while the turret fires)
+func build_turret_gun(kit: MeshKit) -> void:
 	kit.use("gun")
 	kit.paint(255, 255, 255)
-	for k in [-1, 1]:
+	kit.cyl(0.34, 0.3, 0.5, 14, 16)
+	for b in 6:
+		var a := TAU * b / 6.0
 		kit.push()
-		kit.translate(k * 0.52, 0.05, 0.9)
-		kit.cyl(0.26, 0.24, 0.5, 10, 16)             # the barrel housing
-		for b in 3:
-			var a := TAU * b / 3.0 + 0.3
-			kit.push()
-			kit.translate(cos(a) * 0.12, sin(a) * 0.12, 0.5)
-			kit.cyl(0.06, 0.06, 2.2, 6, 16, false)
-			kit.pop()
-		kit.push()
-		kit.translate(0, 0, 2.4)
-		kit.cyl(0.22, 0.22, 0.2, 10, 16)             # the clamp near the muzzles
+		kit.translate(cos(a) * 0.17, sin(a) * 0.17, 0.4)
+		kit.cyl(0.052, 0.05, 2.3, 6, 16, false)
 		kit.pop()
-		kit.pop()
+	kit.push()
+	kit.translate(0, 0, 1.6)
+	kit.cyl(0.3, 0.3, 0.16, 14, 16)
+	kit.pop()
+	kit.push()
+	kit.translate(0, 0, 2.62)
+	kit.cyl(0.26, 0.24, 0.12, 14, 16)
+	kit.pop()
 
 
 ## one blast door: part of the hull plating, so it uses the hull material (sizes in Godot axes)

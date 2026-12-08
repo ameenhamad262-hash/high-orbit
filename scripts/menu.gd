@@ -115,8 +115,8 @@ func _build() -> void:
 			items.append(["missions", "MISSIONS", "Choose any mission you have reached", true])
 			items.append(["skirmish", "SKIRMISH", "Set up a battle: your fleet, the enemy, where, how hard", true])
 			items.append(["free", "FREE PLAY", "The open battle: call the alien fleet and the support fleet when you like", true])
-			items.append(["pilot", "FLY A FIGHTER", "Launch in a Kestrel from the Dawnbreaker's hangar and take on the alien fighters", true])
-			items.append(["flight", "FREE FLIGHT", "No enemy anywhere: a Kestrel, the cruise drive and the whole map", true])
+			items.append(["pilot", "FLY A FIGHTER", "Pick a Kestrel or an Anvil and launch from the Dawnbreaker's hangar into the battle", true])
+			items.append(["flight", "FREE FLIGHT", "No enemy anywhere: your pick of fighter, the cruise drive and the whole map", true])
 			items.append(["controls", "CONTROLS", "Every key in the game", true])
 			items.append(["settings", "SETTINGS", "Graphics, display size, sound", true])
 			var up = G.updater
@@ -134,6 +134,10 @@ func _build() -> void:
 			for i in G.mission.LEVELS.size():
 				var d: Dictionary = G.mission.LEVELS[i]
 				items.append(["m%d" % i, d["name"], d["kind"], true])
+			items.append(["back", "BACK", "", true])
+		"fighter":
+			items.append(["fk", "KESTREL", "VF-11 Dawn Talons", true])
+			items.append(["fa", "ANVIL", "VA-27 Hammerfall", true])
 			items.append(["back", "BACK", "", true])
 		"skirmish":
 			items.append(["sk_ship", "YOUR FLEET", "", true])
@@ -206,6 +210,10 @@ func _input(event: InputEvent) -> void:
 			KEY_ESCAPE, KEY_BACKSPACE:
 				if not event.echo:
 					_back()
+			KEY_E:                                 # admin builds: the ENEMIES switch, for showing the game
+				if G.admin and screen == "missions" and not event.echo:
+					G.fleet.set_enemies(G.no_enemies)
+					_tick()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion:
 		var mp: Vector2 = (event as InputEventMouseMotion).position / ui
@@ -241,6 +249,9 @@ func _input(event: InputEvent) -> void:
 					break
 			if screen == "missions" and _launch_rect.has_point(mp):
 				_launch(mission_sel)
+			if screen == "missions" and G.admin and _enemy_rect.has_point(mp):
+				G.fleet.set_enemies(G.no_enemies)
+				_tick()
 		elif b.pressed and b.button_index == MOUSE_BUTTON_RIGHT:
 			_back()
 		get_viewport().set_input_as_handled()
@@ -274,7 +285,7 @@ func _back() -> void:
 	match screen:
 		"main":
 			pass
-		"missions", "skirmish":
+		"missions", "skirmish", "fighter":
 			open("main")
 		"controls", "settings":
 			G.profile.save_file()
@@ -306,10 +317,15 @@ func _activate(i: int) -> void:
 			open("missions")
 		"free":
 			G.main.start_free()
-		"pilot":
-			G.main.start_pilot()
-		"flight":
-			G.main.start_flight()
+		"pilot", "flight":
+			fighter_for = items[sel][0]
+			open("fighter")
+		"fk", "fa":
+			var ft: int = 0 if items[sel][0] == "fk" else 1
+			if fighter_for == "flight":
+				G.main.start_flight(ft)
+			else:
+				G.main.start_pilot(ft)
 		"skirmish":
 			open("skirmish")
 		"sk_start":
@@ -384,8 +400,9 @@ func _change(d: int) -> void:
 	var p = G.profile
 	var sk: Dictionary = G.mission.sk
 	match items[sel][0]:
-		"sk_ship":
-			sk["ship"] = 1 - sk["ship"]
+		"sk_ship":                                 # the Prometheus once she is launched
+			var n := 3 if G.profile.prom_ready() else 2
+			sk["ship"] = posmod(sk["ship"] + d, n)
 			_tick()
 			return
 		"sk_enemy":
@@ -438,7 +455,7 @@ func _value(id: String) -> String:
 		"updates":
 			return "ON" if p.check_updates else "OFF"
 		"sk_ship":
-			return "DAWNBREAKER GROUP" if G.mission.sk["ship"] == 1 else "MERIDIAN ALONE"
+			return ["MERIDIAN ALONE", "DAWNBREAKER GROUP", "PROMETHEUS GROUP"][G.mission.sk["ship"]]
 		"sk_enemy":
 			return G.mission.SK_ENEMY[G.mission.sk["enemy"]][0]
 		"sk_fighters":
@@ -544,6 +561,8 @@ func _draw() -> void:
 			_draw_settings(a)
 		"skirmish":
 			_draw_skirmish(a)
+		"fighter":
+			_draw_fighter(a)
 		"pause":
 			_draw_pause(a)
 		"result":
@@ -622,12 +641,15 @@ func _draw_missions(a: float) -> void:
 	_title(x, 92, a, false)
 	text("MISSIONS", Vector2(x, 140), AMBER, a, 15)
 	var p = G.profile
-	var y := 200.0
+	var y := 196.0
+	var rh := clampf((vs.y - 290.0) / G.mission.LEVELS.size(), 30.0, 52.0)       # fifteen missions: the rows close up
+	var fs := 18 if rh >= 44.0 else (16 if rh >= 36.0 else 14)
+	var big := rh >= 44.0
 	for i in items.size():
 		var it: Array = items[i]
 		var on := i == sel
 		var is_m: bool = i < G.mission.LEVELS.size()
-		var r := Rect2(x - 14, y - 26, 360, 44 if is_m else 34)
+		var r := Rect2(x - 14, y - (26 if big else fs + 4), 360, (rh - 8.0) if is_m else 34)
 		_rects.append(r)
 		if on:
 			draw_rect(r, Color(0.43, 0.88, 1.0, 0.08 * a))
@@ -636,8 +658,8 @@ func _draw_missions(a: float) -> void:
 			draw_rect(Rect2(r.position.x, r.position.y, 3, r.size.y), _c(CYAN, 0.6 * a))
 		if is_m:
 			var open: bool = p.is_open(i)
-			text("%d" % (i + 1), Vector2(x, y), AMBER if open else GREY, a * (1.0 if open else 0.35), 18)
-			text(it[1], Vector2(x + 30, y), WHITE if on else GREY, a * (1.0 if open else 0.35), 18)
+			text("%d" % (i + 1), Vector2(x, y), AMBER if open else GREY, a * (1.0 if open else 0.35), fs)
+			text(it[1], Vector2(x + 30, y), WHITE if on else GREY, a * (1.0 if open else 0.35), fs)
 			var st := "LOCKED"
 			var sc := GREY
 			if p.done[i]:
@@ -646,8 +668,8 @@ func _draw_missions(a: float) -> void:
 			elif open:
 				st = it[2]
 				sc = CYAN
-			text(st, Vector2(x + 30, y + 15), sc, 0.75 * a * (1.0 if open else 0.6), 10)
-			y += 52
+			text(st, Vector2(x + 30, y + (15 if big else 12)), sc, 0.75 * a * (1.0 if open else 0.6), 10 if big else 9)
+			y += rh
 		else:
 			y += 14
 			r.position.y = y - 22
@@ -661,6 +683,7 @@ func _draw_missions(a: float) -> void:
 
 
 var _launch_rect := Rect2()
+var _enemy_rect := Rect2()
 
 
 func _mission_card(i: int, a: float) -> void:
@@ -678,7 +701,17 @@ func _mission_card(i: int, a: float) -> void:
 	spaced(d["name"], Vector2(x, y), WHITE, a, 30, 4.0)
 	y += 24
 	text(d["where"] + "      " + d["ship"], Vector2(x, y), GREY, 0.75 * a, 11)
-	y += 30
+	y += 22
+	if i < G.mission.LADDER.size():               # PROJECT TITAN: how far along the Prometheus is
+		var lad: Array = G.mission.LADDER[i]
+		text("PROJECT TITAN  /  ESV PROMETHEUS  %d%%   %s" % [lad[1], lad[2]], Vector2(x, y), AMBER, 0.8 * a, 11)
+		draw_rect(Rect2(x, y + 6, 220, 4), _c(GREY, 0.3 * a))
+		draw_rect(Rect2(x, y + 6, 220 * lad[1] / 100.0, 4), _c(AMBER, 0.85 * a))
+		y += 18
+	else:
+		text("ESV PROMETHEUS  /  IN SERVICE", Vector2(x, y), GREEN, 0.8 * a, 11)
+		y += 18
+	y += 12
 	y = para(d["brief"], Vector2(x, y), w, WHITE, 0.88 * a, 14, 21)
 	y += 14
 	text("OBJECTIVES", Vector2(x, y), CYAN, a, 12)
@@ -701,6 +734,14 @@ func _mission_card(i: int, a: float) -> void:
 		draw_rect(br, Color(1.0, 0.77, 0.35, 0.16 * a * pulse))
 		draw_rect(br, _c(AMBER, a), false, 1.5)
 		text("LAUNCH MISSION   ENTER", Vector2(br.position.x + 18, br.position.y + 26), AMBER, a, 15)
+		if G.admin:                                # the demo switch: a mission with no aliens, to show it off
+			var er := Rect2(br.end.x + 16, br.position.y, 250, 40)
+			_enemy_rect = er
+			var on: bool = not G.no_enemies
+			draw_rect(er, Color(0.4, 1.0, 0.6, 0.08 * a) if not on else Color(1, 0.4, 0.35, 0.08 * a))
+			draw_rect(er, _c(GREEN if not on else RED, 0.8 * a), false, 1.2)
+			text("ENEMIES  " + ("ON" if on else "OFF  (DEMO)"), Vector2(er.position.x + 16, er.position.y + 19), GREEN if not on else RED, a, 14)
+			text("E or click to switch", Vector2(er.position.x + 16, er.position.y + 33), GREY, 0.7 * a, 10)
 	else:
 		text("LOCKED  -  WIN MISSION %d TO OPEN IT" % i, Vector2(x, br.position.y + 26), GREY, 0.6 * a, 13)
 
@@ -779,6 +820,65 @@ func _draw_settings(a: float) -> void:
 			hint = "Locks every mission but the first and clears the best times."
 	text(hint, Vector2(x, y + 16), CYAN, 0.75 * a, 13)
 	_footer(a, "UP / DOWN  move      LEFT / RIGHT  change      ESC  back")
+
+
+## the fighter picker (FLY A FIGHTER and FREE FLIGHT): the two types, and what the picked one is like
+const FIGHTERS := {
+	"fk": ["KESTREL", "Light space-superiority fighter", "The fast one. Turns hard, hits hard with its cannon, and carries four Viper missiles for the Shards.",
+		[["TOP SPEED", "2.7 KM/S", 0.95], ["TURN", "FAST", 0.9], ["ARMOUR", "LIGHT", 0.35], ["SHIELD", "NONE", 0.0]],
+		"Twin cannon, 4 Viper missiles"],
+	"fa": ["ANVIL", "Heavy strike fighter", "Slower and tougher, with its own shield. Built to kill warships: torpedoes, Shrike missiles and bombs.",
+		[["TOP SPEED", "1.9 KM/S", 0.65], ["TURN", "STEADY", 0.55], ["ARMOUR", "HEAVY", 0.8], ["SHIELD", "YES", 0.8]],
+		"Twin guns, 2 torpedoes, 6 Shrikes, 4 bombs"],
+}
+var fighter_for := "pilot"
+
+
+func _draw_fighter(a: float) -> void:
+	left_shade(620, a)
+	var x := 70.0
+	_title(x, 92, a, false)
+	text("FREE FLIGHT" if fighter_for == "flight" else "FLY A FIGHTER", Vector2(x, 140), AMBER, a, 15)
+	text("Choose your fighter", Vector2(x, 162), GREY, 0.75 * a, 12)
+	var y := _list(x, 220, a)
+	var id: String = items[sel][0] if sel < items.size() else "fk"
+	if not FIGHTERS.has(id):
+		id = "fk"
+	var f: Array = FIGHTERS[id]
+	var cx := maxf(470.0, vs.x * 0.4)
+	var cw := minf(520.0, vs.x - cx - 60.0)
+	draw_rect(Rect2(cx, 200, cw, 300), Color(0.02, 0.06, 0.1, 0.72 * a))
+	draw_rect(Rect2(cx, 200, cw, 300), _c(CYAN, 0.45 * a), false, 1.0)
+	text(f[0], Vector2(cx + 24, 240), WHITE, a, 24)
+	text(f[1].to_upper(), Vector2(cx + 24, 264), AMBER, 0.9 * a, 12)
+	var yy := 296.0
+	for line in _wrap_text(f[2], cw - 48, 13):
+		text(line, Vector2(cx + 24, yy), GREY, 0.85 * a, 13)
+		yy += 18
+	yy += 10
+	for st in f[3]:
+		text(st[0], Vector2(cx + 24, yy), GREY, 0.8 * a, 11)
+		text(st[1], Vector2(cx + cw - 24, yy), CYAN, a, 11, HORIZONTAL_ALIGNMENT_RIGHT, 160)
+		draw_rect(Rect2(cx + 130, yy - 9, cw - 290, 6), _c(CYAN, 0.18 * a))
+		draw_rect(Rect2(cx + 130, yy - 9, (cw - 290) * st[2], 6), _c(CYAN, 0.8 * a))
+		yy += 22
+	text(f[4].to_upper(), Vector2(cx + 24, yy + 10), AMBER, 0.85 * a, 11)
+	_footer(a, "UP / DOWN  choose      ENTER  launch      ESC  back      C  cockpit / third person in flight")
+
+
+func _wrap_text(s: String, w: float, size: int) -> Array:
+	var out: Array = []
+	var line := ""
+	for word in s.split(" "):
+		var t := word if line == "" else line + " " + word
+		if font.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > w and line != "":
+			out.append(line)
+			line = word
+		else:
+			line = t
+	if line != "":
+		out.append(line)
+	return out
 
 
 func _draw_skirmish(a: float) -> void:

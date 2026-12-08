@@ -32,6 +32,9 @@ var kind := 0.0                           # UV2.y
 var counter := 0                          # every part gets its own pattern (like texCounter)
 var auto_seed := true                     # primitives pick their own seed from the counter
 var uv_scale := 1.0
+var depth_on := false                     # UV2.x = how far each corner lies along depth_a from depth_o (mesh space),
+var depth_o := Vector3.ZERO               # instead of the seed: the hangar rooms light and haze by depth (bay_build.gd)
+var depth_a := Vector3.ZERO
 
 
 func use(k: String) -> void:
@@ -99,7 +102,7 @@ func _gn(n: Vector3) -> Vector3:
 func _add(p: Vector3, n: Vector3, uv: Vector2) -> void:
 	st.set_normal(n)
 	st.set_uv(uv * uv_scale)
-	st.set_uv2(Vector2(seed, kind))
+	st.set_uv2(Vector2((p - depth_o).dot(depth_a) if depth_on else seed, kind))
 	st.set_color(tint)
 	st.add_vertex(p)
 
@@ -420,3 +423,70 @@ func vertex_count() -> int:
 	for k in counts.keys():
 		n += counts[k]
 	return n
+
+
+## A flat panel covered in plates (for the hull shader): a dark backing layer, and over it rows of plates with thin
+## gaps, each plate a little longer or shorter than `cell`, its own shade and its own detail seed - the way the hulls
+## are plated. a = one corner, eu / ev = the two edges from it, n = the outside; tone = the paint (vertex colour).
+## Uses the current material (call use("hull") first).
+func plated(a: Vector3, eu: Vector3, ev: Vector3, n: Vector3, cell: Vector2, gap: float = 0.5, tone: Color = Color(1, 1, 1),
+		variation: float = 0.12) -> void:
+	var lu := eu.length()
+	var lv := ev.length()
+	if lu < 0.01 or lv < 0.01:
+		return
+	var du := eu / lu
+	var dv := ev / lv
+	var keep_auto := auto_seed
+	var keep_kind := kind
+	auto_seed = false
+	kind = 1.0
+	tint = Color(1, 1, 1)
+	quad(a - n * 0.3, a + eu - n * 0.3, a + eu + ev - n * 0.3, a + ev - n * 0.3, n, Vector2.ZERO, Vector2(lu, 0),
+		Vector2(lu, lv), Vector2(0, lv))
+	kind = 0.0
+	var rows := maxi(1, roundi(lv / cell.y))
+	var h := lv / rows
+	var base := G.hf(a.x * 0.013 + a.y * 0.029 + a.z * 0.017 + counter * 0.31)
+	counter += 1
+	for r in rows:
+		var sd := base * 97.0 + r * 7.31
+		var u := -G.hf(sd) * cell.x * 0.7
+		var k := 0
+		while u < lu:
+			var l := cell.x * (0.6 + 0.8 * G.hf(sd + k * 3.7))
+			var ua := maxf(u, 0.0) + gap
+			var ub := minf(u + l, lu) - gap
+			if ub - ua > gap * 2.0:
+				var t := 1.0 - variation * 0.5 + variation * G.hf(sd * 1.3 + k * 0.71)
+				tint = Color(tone.r * t, tone.g * t, tone.b * t)
+				seed = G.hf(sd * 0.61 + k * 0.173)
+				var va := r * h + gap
+				var vb := (r + 1) * h - gap
+				var o := Vector2(G.hf(sd * 5.7 + k) * 400.0, G.hf(sd * 8.1 + k) * 300.0)
+				quad(a + du * ua + dv * va, a + du * ub + dv * va, a + du * ub + dv * vb, a + du * ua + dv * vb, n,
+					o + Vector2(ua, va), o + Vector2(ub, va), o + Vector2(ub, vb), o + Vector2(ua, vb))
+			u += l
+			k += 1
+	auto_seed = keep_auto
+	kind = keep_kind
+	tint = tone
+
+
+## A solid box (centre c, size w x h x d, sketch space, in the current transform) with every face plated.
+func plated_box(c: Vector3, w: float, h: float, d: float, cell: Vector2, tone: Color, faces: int = FC_ALL, gap: float = 0.5) -> void:
+	var x := w * 0.5
+	var y := h * 0.5
+	var z := d * 0.5
+	if faces & FC_F:
+		plated(c + Vector3(-x, -y, z), Vector3(w, 0, 0), Vector3(0, h, 0), Vector3(0, 0, 1), cell, gap, tone)
+	if faces & FC_B:
+		plated(c + Vector3(x, -y, -z), Vector3(-w, 0, 0), Vector3(0, h, 0), Vector3(0, 0, -1), cell, gap, tone)
+	if faces & FC_XP:
+		plated(c + Vector3(x, -y, z), Vector3(0, 0, -d), Vector3(0, h, 0), Vector3(1, 0, 0), cell, gap, tone)
+	if faces & FC_XN:
+		plated(c + Vector3(-x, -y, -z), Vector3(0, 0, d), Vector3(0, h, 0), Vector3(-1, 0, 0), cell, gap, tone)
+	if faces & FC_TOP:
+		plated(c + Vector3(-x, -y, -z), Vector3(w, 0, 0), Vector3(0, 0, d), Vector3(0, -1, 0), cell, gap, tone * 1.05)
+	if faces & FC_BOT:
+		plated(c + Vector3(-x, y, z), Vector3(w, 0, 0), Vector3(0, 0, -d), Vector3(0, 1, 0), cell, gap, tone * 0.8)

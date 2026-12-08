@@ -13,6 +13,7 @@ extends Node
 const HangarBuild = preload("res://scripts/hangar_build.gd")
 const PilotHud = preload("res://scripts/pilot_hud.gd")
 const PreviewModels = preload("res://scripts/preview_models.gd")
+const BayBuild = preload("res://scripts/bay_build.gd")
 const TUBE := 2                         # your launch tube on the flagship
 const EYE := Vector3(0, 1.08, 2.1) * 0.2
 
@@ -27,13 +28,15 @@ var aim := Vector3.FORWARD              # where you want to fly (a direction), s
 var throttle := 0.75
 var tgt = null                          # the Shard you have targeted
 var lock_t := 0
-var view := 1                           # 1 cockpit, 2 chase
+var view := 1                           # 1 cockpit, 2 chase (third person)
+var view_k := 0.0                       # the camera's place between them: 0 in the cockpit, 1 behind the fighter
 var _guns := false
 var _boost := false
 var ctype := 0                          # what you fly: 0 Kestrel, 1 Anvil
 var ship_tgt := -2                      # Anvil: the alien warship you have targeted (fleet index, -2 none)
 var downs := 0                          # times shot down (the missions count them)
 var landings := 0
+var _tube_in := 0.0                     # how far inside the tube's mouth your hangar's door is (world units)
 
 
 func begin(type: int = 0) -> void:
@@ -42,7 +45,8 @@ func begin(type: int = 0) -> void:
 	downs = 0
 	landings = 0
 	ship_tgt = -2
-	view = 1
+	view = G.profile.pilot_view
+	view_k = 0.0 if view == 1 else 1.0
 	layer = CanvasLayer.new()
 	layer.layer = 4
 	add_child(layer)
@@ -110,12 +114,13 @@ func _to_hangar() -> void:
 	G.main.say("Launch bay 03: SPACE to launch")
 
 
-## the hangar sits behind your launch tube and moves with the ship
+## the hangar sits in your launch tube, just inside the field across its mouth (bay_build.gd), and moves with the ship
 func _place_hangar() -> Transform3D:
 	var sh = G.flag
 	var bay: Array = G.wing.bays(sh)["launch"][TUBE]
-	var mouth: Vector3 = sh.lw(bay[0])
-	var dir: Vector3 = (sh.lw(bay[0] + bay[1]) - mouth).normalized()
+	var mouth: Vector3 = sh.lw(bay[0] - bay[1] * (2.0 + BayBuild.FIELD_Z + 0.4))
+	var dir: Vector3 = (sh.lw(bay[0] + bay[1]) - sh.lw(bay[0])).normalized()
+	_tube_in = mouth.distance_to(sh.lw(bay[0]))
 	var up: Vector3 = sh.global_transform.basis.y.normalized()
 	up = (up - dir * up.dot(dir)).normalized()
 	var t := Transform3D(Basis.looking_at(-dir, up), mouth - dir * (HangarBuild.L * HangarBuild.HS + 0.5) - up * (HangarBuild.DH * 0.5 * HangarBuild.HS))
@@ -140,7 +145,7 @@ func step() -> void:
 			aim = t.basis.z
 			if stage == "catapult":
 				craft.speed = 0.024 * stage_t
-				if z > HangarBuild.L * HangarBuild.HS + 6.0:
+				if z > HangarBuild.L * HangarBuild.HS + 6.0 + _tube_in:
 					stage = "fly"
 					stage_t = 0
 					craft.state = "fly"
@@ -223,7 +228,7 @@ func _ship_seeker() -> void:
 func _pick_ship(next: bool) -> int:
 	var f = G.fleet
 	var list: Array = []
-	for i in range(-1, f.escorts.size()):
+	for i in f.target_ids():
 		if f.target_ok(i) and f.target_pos(i).distance_to(craft.p) < 400000.0:
 			list.append(i)
 	if list.is_empty():
@@ -289,7 +294,8 @@ func handle(event: InputEvent) -> bool:
 				return true
 			KEY_C:
 				view = 2 if view == 1 else 1
-				G.cam.pilot_view = view
+				G.profile.pilot_view = view
+				G.profile.save_file()
 				return true
 			KEY_F:
 				if ctype == G.wing.ANVIL:
@@ -366,16 +372,23 @@ func render() -> void:
 		return
 	var cam: Camera3D = G.cam
 	var b: Basis = craft.b
-	if view == 1:
-		cam.global_transform = Transform3D(b * Basis(Vector3.UP, PI), craft.p + b * EYE)
-		cam.near = 0.01
-		cam.fov = 70.0
+	view_k = move_toward(view_k, 0.0 if view == 1 else 1.0, 0.05)       # C swings the camera over in a third of a second
+	var k := smoothstep(0.0, 1.0, view_k)
+	var in_t := Transform3D(b * Basis(Vector3.UP, PI), craft.p + b * EYE)
+	var back: Vector3 = aim if stage == "fly" else b.z
+	var eye: Vector3 = craft.p - back * 9.0 + b.y * 2.4
+	if stage == "hangar" or stage == "catapult":             # in the bay: up over the blast deflector, under the roof
+		eye = craft.p - back * 4.2 + b.y * 2.7
+	var out_t := Transform3D(Basis.looking_at(craft.p + back * 40.0 - eye, b.y), eye)
+	if k <= 0.0:
+		cam.global_transform = in_t
+	elif k >= 1.0:
+		cam.global_transform = out_t
 	else:
-		var back: Vector3 = aim if stage == "fly" else b.z
-		var eye: Vector3 = craft.p - back * 9.0 + b.y * 2.4
-		cam.global_transform = Transform3D(Basis.looking_at(craft.p + back * 40.0 - eye, b.y), eye)
-		cam.near = 0.05
-		cam.fov = 72.0
+		cam.global_transform = Transform3D(in_t.basis.slerp(out_t.basis, k).orthonormalized(), in_t.origin.lerp(out_t.origin, k))
+	G.cam.pilot_view = 1 if view_k < 0.35 else 2
+	cam.near = 0.01 if view_k < 0.35 else 0.05
+	cam.fov = lerpf(70.0, 72.0, k)
 	_fill_hud()
 
 

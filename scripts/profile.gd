@@ -4,7 +4,8 @@ extends RefCounted
 ## (on Windows: %APPDATA%/Godot/app_userdata/High Orbit/high_orbit.cfg).
 
 const PATH := "user://high_orbit.cfg"
-const LEVELS := 8
+const ADMIN_PATH := "user://high_orbit_admin.cfg"     # an admin build keeps its own save
+const LEVELS := 15
 const OLD_TO_NEW := [0, 1, 2, 3, 7]     # a v1.0 save had five missions: LAST LIGHT is now the eighth
 
 var unlocked := 1                       # how many missions can be played (the first is always open)
@@ -18,6 +19,7 @@ var volume := 0.8                       # 0..1
 var fullscreen := false
 var shake := true                       # the camera shakes when the ship is hit
 var check_updates := true               # ask GitHub for a newer version on the title screen
+var pilot_view := 1                     # the fighter camera: 1 cockpit, 2 third person (C changes it)
 
 
 func _init() -> void:
@@ -29,8 +31,9 @@ func _init() -> void:
 
 func load_file() -> void:
 	var cf := ConfigFile.new()
-	if cf.load(PATH) != OK:
+	if cf.load(ADMIN_PATH if G.admin else PATH) != OK:
 		return
+	pilot_view = clampi(int(cf.get_value("settings", "pilot_view", 1)), 1, 2)
 	var saved := int(cf.get_value("campaign", "levels", 5))
 	unlocked = clampi(int(cf.get_value("campaign", "unlocked", 1)), 1, LEVELS)
 	for i in mini(saved, LEVELS):
@@ -40,6 +43,8 @@ func load_file() -> void:
 		best[j] = int(cf.get_value("campaign", "best_%d" % i, 0))
 	if saved == 5:
 		unlocked = mini(unlocked, 5)            # the new missions open in turn after HUNTER-KILLER
+	while unlocked < LEVELS and done[unlocked - 1]:  # a save from before the new missions: the next one opens
+		unlocked += 1
 	quality = clampi(int(cf.get_value("settings", "quality", 2)), 0, 2)
 	hud_mul = clampf(float(cf.get_value("settings", "hud_mul", 1.0)), 0.6, 2.2)
 	volume = clampf(float(cf.get_value("settings", "volume", 0.8)), 0.0, 1.0)
@@ -50,6 +55,7 @@ func load_file() -> void:
 
 func save_file() -> void:
 	var cf := ConfigFile.new()
+	cf.set_value("settings", "pilot_view", pilot_view)
 	cf.set_value("campaign", "levels", LEVELS)
 	cf.set_value("campaign", "unlocked", unlocked)
 	for i in LEVELS:
@@ -62,7 +68,7 @@ func save_file() -> void:
 	cf.set_value("settings", "fullscreen", fullscreen)
 	cf.set_value("settings", "shake", shake)
 	cf.set_value("settings", "check_updates", check_updates)
-	cf.save(PATH)
+	cf.save(ADMIN_PATH if G.admin else PATH)
 
 
 ## a mission is won: open the next one and keep the best result
@@ -84,8 +90,13 @@ func next_mission() -> int:
 
 
 ## can mission i be played?
+## the Prometheus is launched (PROMETHEUS UNBOUND won): she joins the fleet in free play and skirmishes
+func prom_ready() -> bool:
+	return G.admin or (done.size() > 8 and done[8])
+
+
 func is_open(i: int) -> bool:
-	return i < unlocked or done[i]
+	return G.admin or i < unlocked or done[i]
 
 
 func started() -> bool:

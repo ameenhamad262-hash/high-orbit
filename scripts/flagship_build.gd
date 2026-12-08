@@ -37,7 +37,7 @@ const MUZZLE_Y := -2.0           # its centre in the bow face (sketch space)
 const BORE_LEN := 190.0          # how far back into the bow you can see down the bore
 const MAC_X := 47.0              # the secondary MACs: their muzzles beside the main gun
 const MAC_R := 9.0
-const PROW_TIP := 598.0          # the pointed prow reaches out this far over the muzzles
+const PROW_TIP := 582.0          # the prow reaches out this far over the muzzles, to its triangular cut face
 const COIL_Z := Vector2(-270, 420)
 const COILS := 16
 const TOWER := [58.0, -462.0, -330.0]     # half-width, back and front of the tower's foot
@@ -49,7 +49,8 @@ var bore_len := BORE_LEN
 var mac_x := MAC_X
 var mac_r := MAC_R
 var prow_tip := PROW_TIP
-var prow_top := Vector2(4.0, -40.0)        # the tip of the prow: top corner (x, y)
+var prow_top := Vector2(24.0, -46.0)       # the nose: the top corners of its triangular cut face (x, y)
+var cut_bottom := -30.0                    # ... and the bottom point of that face
 var chin_top_x := 14.0                     # how wide the chin under the muzzles is at its front
 var chin_len := 44.0
 var coil_z := COIL_Z
@@ -107,6 +108,7 @@ func muzzle_y() -> float:
 
 func build_static(kit: MeshKit) -> void:
 	super.build_static(kit)
+	casemates(kit)
 	bow_muzzle(kit)
 	if has_macs:
 		mac_muzzles(kit)
@@ -294,8 +296,9 @@ func _light_ring(kit: MeshKit, c: Vector3, r: float, dir: float) -> void:
 
 
 # ---------------------------------------------------------------- the prow: a pointed armour beak over the muzzles
-## A wedge that carries the deck on past the bow face to a point, and a shorter chin under the muzzles, so the guns
-## sit in a recess and the ship has a sharp nose from every side.
+## A wedge that carries the deck on past the bow face, and a shorter chin under the muzzles, so the guns sit in a
+## recess. The wedge does not end in a point: it is cut off square across the front by a flat triangular face
+## (wide at the top, a point at the bottom), so from above the bow is a triangle with its tip cut away.
 func prow(kit: MeshKit) -> void:
 	var z0 := bow_z()
 	var tip := prow_tip
@@ -305,8 +308,8 @@ func prow(kit: MeshKit) -> void:
 	var y1 := hp(4, z0)
 	var yb := muzzle_cy - muzzle_r - 12.0          # the flat underside, just above the main gun's collar
 	var xb := dw + (w - dw) * (yb - yt) / (y1 - yt)
-	var tt := prow_top                             # the tip: top corner, and the bottom corner below it
-	var tb := Vector2(tt.x + (xb - dw) * (yb - tt.y) / (yb - yt), yb)
+	var tt := prow_top                             # the cut face: two top corners and a point below them
+	var cb := Vector3(0.0, cut_bottom, tip)
 	kit.use("hull")
 	kit.kind = 0.0
 	kit.auto_seed = false
@@ -314,12 +317,12 @@ func prow(kit: MeshKit) -> void:
 	kit.paint(196, 200, 210)
 	_face(kit, [Vector3(-dw, yt, z0), Vector3(dw, yt, z0), Vector3(tt.x, tt.y, tip), Vector3(-tt.x, tt.y, tip)], Vector3(0, -1, 0.3))
 	kit.paint(168, 172, 182)
-	_face(kit, [Vector3(dw, yt, z0), Vector3(xb, yb, z0), Vector3(tb.x, tb.y, tip), Vector3(tt.x, tt.y, tip)], Vector3(1, -0.2, 0.3))
-	_face(kit, [Vector3(-dw, yt, z0), Vector3(-tt.x, tt.y, tip), Vector3(-tb.x, tb.y, tip), Vector3(-xb, yb, z0)], Vector3(-1, -0.2, 0.3))
+	_face(kit, [Vector3(dw, yt, z0), Vector3(xb, yb, z0), cb, Vector3(tt.x, tt.y, tip)], Vector3(1, -0.2, 0.3))
+	_face(kit, [Vector3(-dw, yt, z0), Vector3(-tt.x, tt.y, tip), cb, Vector3(-xb, yb, z0)], Vector3(-1, -0.2, 0.3))
 	kit.paint(120, 124, 134)
-	_face(kit, [Vector3(-xb, yb, z0), Vector3(-tb.x, tb.y, tip), Vector3(tb.x, tb.y, tip), Vector3(xb, yb, z0)], Vector3(0, 1, 0))
-	kit.paint(150, 154, 164)
-	_face(kit, [Vector3(-tt.x, tt.y, tip), Vector3(tt.x, tt.y, tip), Vector3(tb.x, tb.y, tip), Vector3(-tb.x, tb.y, tip)], Vector3(0, 0, 1))
+	_face(kit, [Vector3(-xb, yb, z0), cb, Vector3(xb, yb, z0)], Vector3(0, 1, 0))
+	kit.paint(92, 96, 106)                         # the cut face itself, darker, with a frame of light round it
+	_face(kit, [Vector3(-tt.x, tt.y, tip), Vector3(tt.x, tt.y, tip), cb], Vector3(0, 0, 1))
 	# the chin under the muzzles
 	var y2 := hp(5, z0)
 	var kw := hp(6, z0)
@@ -347,8 +350,57 @@ func prow(kit: MeshKit) -> void:
 		var b := Vector3(s * (tt.x + 0.4), tt.y - 0.4, tip - 2.0)
 		var side := Vector3(0.7, 0, 0)
 		kit.quad(a - side, a + side, b + side, b - side, Vector3(0, -1, 0.3), Vector2(z0, 0), Vector2(z0, 1), Vector2(tip, 1), Vector2(tip, 0))
+		var e0 := Vector3(s * (tt.x - 1.5), tt.y + 1.2, tip + 0.3)            # down the cut face's slanted edges
+		var e1 := Vector3(0.0, cb.y - 1.6, tip + 0.3)
+		var ew := Vector3(0, 0.8, 0)
+		kit.quad(e0 - ew, e0 + ew, e1 + ew, e1 - ew, Vector3(0, 0, 1), Vector2(0, 0), Vector2(0, 1), Vector2(30, 1), Vector2(30, 0))
 	kit.auto_seed = true
 	kit.kind = 0.0
+
+
+## Each broadside battery on the side of the hull sits in an armoured casemate: a faceted blister that swells out of
+## the plating, wide where it meets the hull and narrower where the gun's ring sits on it, so the battery is part of
+## the ship instead of a turret stuck on her side. A dark slot along its top takes the ammunition hoists.
+func casemates(kit: MeshKit) -> void:
+	kit.use("hull")
+	kit.kind = 0.0
+	kit.auto_seed = false
+	for b in war.batteries:
+		if b.kind != 1 or absf(b.n.x) < 0.5:
+			continue
+		var s: float = b.s
+		var sx: float = signf(b.n.x)
+		var xo: float = absf(b.pos.x) + 0.2 * s              # the outer face, under the sponson's ring
+		var xi: float = absf(b.pos.x) - 7.0                  # a little inside the plating
+		var y: float = -b.pos.y                              # back to sketch space
+		var z: float = b.pos.z
+		var hi := [y - 1.9 * s, y + 2.6 * s, 3.6 * s]       # at the hull: top, bottom, half-length
+		var ho := [y - 0.9 * s, y + 1.5 * s, 2.2 * s]       # at the outer face
+		var P := func(x: float, yy: float, zz: float) -> Vector3: return Vector3(sx * x, yy, zz)
+		var i_tf: Vector3 = P.call(xi, hi[0], z + hi[2])
+		var i_tb: Vector3 = P.call(xi, hi[0], z - hi[2])
+		var i_bf: Vector3 = P.call(xi, hi[1], z + hi[2])
+		var i_bb: Vector3 = P.call(xi, hi[1], z - hi[2])
+		var o_tf: Vector3 = P.call(xo, ho[0], z + ho[2])
+		var o_tb: Vector3 = P.call(xo, ho[0], z - ho[2])
+		var o_bf: Vector3 = P.call(xo, ho[1], z + ho[2])
+		var o_bb: Vector3 = P.call(xo, ho[1], z - ho[2])
+		kit.seed = G.hf(z * 0.37 + sx)
+		kit.paint(172, 177, 188)
+		_face(kit, [i_tb, i_tf, o_tf, o_tb], Vector3(sx * 0.5, -1, 0))        # the sloped top
+		kit.paint(150, 155, 166)
+		_face(kit, [o_tb, o_tf, o_bf, o_bb], Vector3(sx, 0, 0))               # the face the gun stands out from
+		kit.paint(128, 133, 144)
+		_face(kit, [i_bf, i_bb, o_bb, o_bf], Vector3(sx * 0.5, 1, 0))         # the sloped underside
+		kit.paint(160, 165, 176)
+		_face(kit, [i_tf, i_bf, o_bf, o_tf], Vector3(sx * 0.3, 0, 1))         # the faceted ends
+		_face(kit, [i_bb, i_tb, o_tb, o_bb], Vector3(sx * 0.3, 0, -1))
+		kit.paint(60, 64, 72)                                                 # the hoist slot along the top
+		var a: Vector3 = P.call(xi + (xo - xi) * 0.25 + 0.4, hi[0] + (ho[0] - hi[0]) * 0.25 - 0.4, z - ho[2] * 0.8)
+		var c: Vector3 = P.call(xi + (xo - xi) * 0.25 + 0.4, hi[0] + (ho[0] - hi[0]) * 0.25 - 0.4, z + ho[2] * 0.8)
+		var t: Vector3 = P.call(0.35 * s, -0.25 * s, 0.0) - P.call(0, 0, 0)
+		_face(kit, [a, c, c + t, a + t], Vector3(sx * 0.5, -1, 0))
+	kit.auto_seed = true
 
 
 ## one flat face (3 or 4 corners) whose outside is roughly along `out`; UV in units across the face
@@ -370,8 +422,8 @@ func _face(kit: MeshKit, p: Array, out: Vector3) -> void:
 # ---------------------------------------------------------------- the flight decks (the carrier refit)
 ## Two flight decks built into the hull: amidships the hull swells out into broad armoured shoulders, 4.5 km across,
 ## and the slopes where it narrows again carry the openings. Ahead of each deck, in the slope facing forwards and
-## out: five launch tubes one above the other. Behind it, in the slope facing aft: the recovery bay. The openings are
-## flat faces with the bay shader (the rooms behind them are drawn by the shader).
+## out: five launch tubes one above the other. Behind it, in the slope facing aft: the recovery bay. Each opening is a
+## real hole in the plating with its room behind it and a field across it (bay_build.gd).
 func flight_decks(kit: MeshKit) -> void:
 	for s in [-1.0, 1.0]:
 		# the forward slope: from (beam at DECK_ZF) to (beam at RAMP_F); its edges are upright, so it is flat
@@ -380,29 +432,33 @@ func flight_decks(kit: MeshKit) -> void:
 		var nf := Vector3(s * (RAMP_F - DECK_ZF), 0.0, hp(3, DECK_ZF) - hp(3, RAMP_F)).normalized()
 		for r in 5:
 			var v0 := 0.06 + r * 0.19
-			var v1 := v0 + 0.13
-			_ramp_bay(kit, s, DECK_ZF, RAMP_F, 0.14, 0.8, v0, v1, nf, 300.0, 0.5, 0.0, s < 0)
+			_ramp_bay(kit, s, DECK_ZF, RAMP_F, 0.14, 0.8, v0, v0 + 0.13, nf, {"style": "tube", "depth": 80.0})
 		# the aft slope: the recovery bay
 		var na := Vector3(s * (DECK_Z0 - RAMP_A), 0.0, -(hp(3, DECK_Z0) - hp(3, RAMP_A))).normalized()
-		_ramp_bay(kit, s, RAMP_A, DECK_Z0, 0.12, 0.86, 0.12, 0.86, na, 420.0, 1.0, 1.0, s > 0)
-		_deck_strip(kit, fa + Vector3(0, hp(4, DECK_ZF) + 4.0, 0) + nf * 0.6, fb + Vector3(0, hp(4, RAMP_F) + 4.0, 0) + nf * 0.6, nf, 0.5)
+		_ramp_bay(kit, s, RAMP_A, DECK_Z0, 0.12, 0.86, 0.12, 0.86, na, {"style": "recovery", "depth": 100.0, "rim": 3.0,
+			"craft": 1.0, "grow": Vector2(6.0, 8.0)})
+		_deck_strip(kit, fa + Vector3(0, hp(4, DECK_ZF) + 2.5, 0) + nf * 0.6, fb + Vector3(0, hp(4, RAMP_F) + 2.5, 0) + nf * 0.6, nf, 0.5)
 	kit.kind = 0.0
 	kit.tint = Color(1, 1, 1)
 
 
-## one opening in the slope between z0 and z1 on side s: u0..u1 along the slope, v0..v1 down the side band
+## one opening in the slope between z0 and z1 on side s: u0..u1 along the slope, v0..v1 down the side band (measured
+## half way along it, where the fighters' launch and landing points are worked out: wing.gd bays())
 func _ramp_bay(kit: MeshKit, s: float, z0: float, z1: float, u0: float, u1: float, v0: float, v1: float, n: Vector3,
-		depth: float, style: float, hue: float, flip: bool) -> void:
-	var pts: Array = []
-	for uv in [Vector2(u0, v1), Vector2(u1, v1), Vector2(u1, v0), Vector2(u0, v0)]:
-		var z := lerpf(z0, z1, uv.x)
-		var top := hp(4, z)
-		var bot := hp(5, z)
-		pts.append(Vector3(s * hp(3, z), lerpf(top, bot, uv.y), z) + n * 0.9)
-	if flip:
-		bay_face(kit, pts[1], pts[0], pts[3], pts[2], n, depth, style, hue)
-	else:
-		bay_face(kit, pts[0], pts[1], pts[2], pts[3], n, depth, style, hue)
+		spec: Dictionary) -> void:
+	var za := lerpf(z0, z1, u0)
+	var zb := lerpf(z0, z1, u1)
+	var pa := Vector3(s * hp(3, za), 0.0, za)
+	var pb := Vector3(s * hp(3, zb), 0.0, zb)
+	var zm := lerpf(z0, z1, (u0 + u1) * 0.5)
+	var top := lerpf(hp(4, zm), hp(5, zm), v0)
+	var bot := lerpf(hp(4, zm), hp(5, zm), v1)
+	var c := (pa + pb) * 0.5 + Vector3(0, (top + bot) * 0.5, 0)
+	var w := pa.distance_to(pb)
+	var h := bot - top
+	var grow: Vector2 = spec.get("grow", Vector2.ZERO)
+	spec["hall"] = Vector2(w, h) + grow
+	BayBuild.opening(kit, holes, c, (pb - pa).normalized(), -n, w, h, spec)
 
 
 ## a thin light line from a to b on a face with normal n (the glowstrip shader)
