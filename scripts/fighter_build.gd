@@ -174,53 +174,142 @@ static func anvil(kit: MeshKit, num: String = "207", wing: String = "hammer", co
 
 
 ## the Kestrel's cockpit, seen from the pilot's seat (eye at (0, -1.08, 2.25) metres)
+## The pilot's office (sketch space, metres; the eye is at 0, -1.08, 2.1). v1.2: a real frame round the canopy
+## (a windscreen arch of rounded segments, sills and a spine overhead), a curved glare shield, three screens in
+## bezels with rows of buttons, a head-up display glass on two posts, a cockpit tub, and the throttle (left) and
+## side-stick (right) on the consoles.
 static func cockpit(kit: MeshKit) -> void:
 	kit.push()
 	kit.scale3(M, M, M)
 	kit.use("hull")
 	kit.kind = 2.0
-	kit.paint(120, 126, 138)
-	# the canopy frame: bars along the edges of the glass
-	var rails := [[Vector3(-0.62, -0.83, 1.6), Vector3(-0.6, -0.8, 3.6)], [Vector3(0.62, -0.83, 1.6), Vector3(0.6, -0.8, 3.6)],
-		[Vector3(-0.6, -0.8, 3.6), Vector3(-0.45, -0.62, 5.0)], [Vector3(0.6, -0.8, 3.6), Vector3(0.45, -0.62, 5.0)],
-		[Vector3(-0.6, -0.8, 3.6), Vector3(-0.34, -1.33, 3.6)], [Vector3(0.6, -0.8, 3.6), Vector3(0.34, -1.33, 3.6)],
-		[Vector3(-0.34, -1.33, 3.6), Vector3(0.34, -1.33, 3.6)]]
-	for r in rails:
-		_bar(kit, r[0], r[1], 0.02)
-	# the instrument panel: a low glare shield, and under it a face leaning back towards the pilot with three screens
-	kit.paint(70, 74, 82)
-	kit.face_out(Vector3(-0.47, -0.9, 2.98), Vector3(0.47, -0.9, 2.98), Vector3(0.45, -0.962, 2.68), Vector3(-0.45, -0.962, 2.68),
-		Vector3(0, -0.5, 2.9), 2.0)
-	kit.paint(44, 47, 54)
-	kit.face_out(Vector3(-0.45, -0.962, 2.68), Vector3(0.45, -0.962, 2.68), Vector3(0.44, -0.76, 2.8), Vector3(-0.44, -0.76, 2.8),
-		Vector3(0, -0.7, 2.0), 2.0)
+	# the windscreen arch: a smooth outer frame and an inner lip behind it, thick at the base, thinner overhead
+	var zf := 3.35
+	var prev := Vector3(-0.66, -0.74, zf)
+	var prev_i := Vector3(-0.62, -0.74, zf - 0.07)
+	for i in range(1, 25):
+		var t := PI * i / 24.0
+		var p := Vector3(-0.66 * cos(t), -0.74 - 0.66 * sin(t), zf - 0.12 * sin(t))
+		var pi := Vector3(-0.62 * cos(t), -0.74 - 0.62 * sin(t), zf - 0.07 - 0.12 * sin(t))
+		kit.paint(70, 76, 88)
+		_bar(kit, prev, p, 0.04 - 0.012 * sin(t))
+		kit.paint(40, 44, 52)
+		_bar(kit, prev_i, pi, 0.022 - 0.006 * sin(t))
+		prev = p
+		prev_i = pi
+	kit.paint(40, 44, 52)
+	A.block(kit, 0, -1.37, zf - 0.2, 0.2, 0.035, 0.025, 1.0)                        # the mirror on the arch
+	kit.paint(84, 90, 102)
+	for sx in [-1.0, 1.0]:
+		_bar(kit, Vector3(sx * 0.66, -0.74, 0.9), Vector3(sx * 0.66, -0.74, zf), 0.06)  # the sills
+		_bar(kit, Vector3(sx * 0.62, -0.74, zf), Vector3(sx * 0.4, -0.66, 4.6), 0.035)  # the frame down to the nose
+	# the tub: the cockpit's sides, under the sills
+	kit.paint(56, 60, 68)
+	for sx in [-1.0, 1.0]:
+		kit.face_out(Vector3(sx * 0.64, -0.72, 0.9), Vector3(sx * 0.64, -0.72, 3.0), Vector3(sx * 0.6, -0.3, 3.0), Vector3(sx * 0.6, -0.3, 0.9),
+			Vector3(0, -0.6, 2.0), 2.0)
+	# the glare shield: a curved hood over the top of the panel
+	kit.paint(36, 38, 44)
+	var n_seg := 10
+	for i in n_seg:
+		var x0 := -0.54 + 1.08 * i / n_seg
+		var x1 := -0.54 + 1.08 * (i + 1) / n_seg
+		var y0 := -0.925 - 0.04 * (1.0 - pow(x0 / 0.54, 2.0))
+		var y1 := -0.925 - 0.04 * (1.0 - pow(x1 / 0.54, 2.0))
+		kit.face_out(Vector3(x0, y0 + 0.03, 3.02), Vector3(x1, y1 + 0.03, 3.02), Vector3(x1, y1, 2.83), Vector3(x0, y0, 2.83),
+			Vector3(0, -2.0, 2.6), 2.0)
+		kit.face_out(Vector3(x0, y0, 2.83), Vector3(x1, y1, 2.83), Vector3(x1, y1 + 0.045, 2.82), Vector3(x0, y0 + 0.045, 2.82),
+			Vector3(0, -0.5, 1.5), 2.0)
+	# the panel under its lip, leaning back away from the pilot, and the knee panel below it
+	kit.paint(46, 49, 56)
+	kit.face_out(Vector3(-0.5, -0.88, 2.82), Vector3(0.5, -0.88, 2.82), Vector3(0.47, -0.6, 2.56), Vector3(-0.47, -0.6, 2.56),
+		Vector3(0, -0.9, 1.8), 2.0)
 	kit.paint(58, 62, 70)
-	kit.face_out(Vector3(-0.44, -0.76, 2.8), Vector3(0.44, -0.76, 2.8), Vector3(0.4, -0.62, 2.45), Vector3(-0.4, -0.62, 2.45),
-		Vector3(0, -0.4, 2.0), 2.0)
-	kit.use("screen")
+	kit.face_out(Vector3(-0.47, -0.6, 2.56), Vector3(0.47, -0.6, 2.56), Vector3(0.42, -0.46, 2.3), Vector3(-0.42, -0.46, 2.3),
+		Vector3(0, -0.4, 1.8), 2.0)
+	# three screens, each in a bezel with a row of buttons under it
 	for i in 3:
-		var x0 := -0.385 + i * 0.265
-		var x1 := x0 + 0.24
+		var x0 := -0.43 + i * 0.295
+		var x1 := x0 + 0.27
+		var a := Vector3(x0, -0.86, 2.8)
+		var b := Vector3(x1, -0.86, 2.8)
+		var c := Vector3(x1, -0.665, 2.62)
+		var d := Vector3(x0, -0.665, 2.62)
+		var n := (b - a).cross(d - a).normalized()
+		if n.z > 0.0:
+			n = -n                                           # towards the pilot
+		kit.use("hull")
+		kit.paint(26, 28, 32)
+		kit.quad(a + n * 0.003 + (a - c) * 0.07, b + n * 0.003 + (b - d) * 0.07, c + n * 0.003 + (c - a) * 0.07, d + n * 0.003 + (d - b) * 0.07,
+			n, Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0))
+		kit.paint(110, 116, 128)
+		for k in 5:
+			A.block(kit, x0 + 0.03 + k * 0.053, -0.63, 2.585, 0.026, 0.012, 0.018, 1.0)
+		kit.paint(96, 102, 114)                                  # bezel buttons down both sides of the screen
+		for k in 4:
+			var f := (k + 0.5) / 4.0
+			for e in [a.lerp(d, f) - (b - a).normalized() * 0.018, b.lerp(c, f) + (b - a).normalized() * 0.018]:
+				A.block(kit, e.x, e.y, e.z - 0.004, 0.012, 0.022, 0.012, 1.0)
+		kit.use("screen")
 		kit.kind = float(i)
 		kit.auto_seed = false
 		kit.seed = 0.0
-		var a := Vector3(x0, -0.79, 2.787)
-		var b := Vector3(x1, -0.79, 2.787)
-		var c := Vector3(x1, -0.935, 2.7)
-		var d := Vector3(x0, -0.935, 2.7)
-		var n := (b - a).cross(d - a).normalized()
-		if n.z > 0.0:
-			n = -n
-		kit.quad(a - n * 0.003, b - n * 0.003, c - n * 0.003, d - n * 0.003, n, Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0))
-	kit.auto_seed = true
-	kit.kind = 2.0
+		kit.quad(a + n * 0.007, b + n * 0.007, c + n * 0.007, d + n * 0.007, n, Vector2(0, 1), Vector2(1, 1), Vector2(1, 0), Vector2(0, 0))
+		kit.auto_seed = true
+		kit.kind = 2.0
 	kit.use("hull")
-	kit.paint(64, 68, 76)
-	for s in [-1.0, 1.0]:                              # side consoles
-		kit.face_out(Vector3(s * 0.32, -0.7, 1.4), Vector3(s * 0.48, -0.74, 1.4), Vector3(s * 0.48, -0.74, 2.7), Vector3(s * 0.32, -0.7, 2.7),
-			Vector3(s * 0.4, -0.5, 2.0), 2.0)
-		for k in 4:
-			A.block(kit, s * 0.4, -0.73, 1.6 + k * 0.25, 0.08, 0.02, 0.05, 1.0)
+	# the head-up display glass on two posts above the glare shield
+	kit.paint(70, 74, 82)
+	for sx in [-1.0, 1.0]:
+		_bar(kit, Vector3(sx * 0.13, -0.96, 2.95), Vector3(sx * 0.13, -1.16, 3.0), 0.012)
+	_bar(kit, Vector3(-0.13, -1.16, 3.0), Vector3(0.13, -1.16, 3.0), 0.01)
+	kit.use("glass")
+	kit.quad(Vector3(-0.12, -0.98, 2.955), Vector3(0.12, -0.98, 2.955), Vector3(0.12, -1.15, 2.995), Vector3(-0.12, -1.15, 2.995),
+		Vector3(0, -0.3, -1), Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1))
+	kit.use("hull")
+	# the consoles, with the throttle on the left and the side-stick on the right
+	kit.paint(54, 58, 66)
+	for sx in [-1.0, 1.0]:
+		kit.face_out(Vector3(sx * 0.3, -0.68, 1.3), Vector3(sx * 0.58, -0.74, 1.3), Vector3(sx * 0.58, -0.74, 2.7), Vector3(sx * 0.3, -0.68, 2.7),
+			Vector3(sx * 0.4, -0.5, 2.0), 2.0)
+		kit.paint(34, 36, 42)                                    # panels set into it, each with its switches and knobs
+		for k in 5:
+			var zc := 1.45 + k * 0.24
+			A.block(kit, sx * 0.44, -0.715, zc, 0.22, 0.008, 0.18, 1.0)
+		for k in 5:
+			var zc := 1.45 + k * 0.24
+			kit.paint(150, 156, 168)
+			for j in 4:
+				A.block(kit, sx * (0.36 + j * 0.05), -0.735, zc - 0.04, 0.012, 0.03, 0.012, 1.0)
+			kit.paint(120, 126, 138)
+			A.block(kit, sx * 0.4, -0.74, zc + 0.05, 0.035, 0.025, 0.035, 1.0)
+			A.block(kit, sx * 0.48, -0.74, zc + 0.05, 0.035, 0.025, 0.035, 1.0)
+			kit.tint = [Color8(230, 70, 50), Color8(240, 180, 40), Color8(80, 220, 120)][k % 3]
+			A.block(kit, sx * 0.53, -0.725, zc + 0.05, 0.016, 0.01, 0.016, 1.0)
+		kit.paint(96, 102, 116)                                  # a trim rail along its inner edge
+		_bar(kit, Vector3(sx * 0.3, -0.69, 1.3), Vector3(sx * 0.3, -0.69, 2.7), 0.012)
+		kit.paint(64, 68, 76)
+	kit.paint(150, 112, 40)                                                          # the throttle
+	_bar(kit, Vector3(-0.42, -0.72, 2.05), Vector3(-0.42, -0.86, 2.15), 0.02)
+	A.block(kit, -0.42, -0.9, 2.17, 0.06, 0.05, 0.09, 1.0)
+	kit.paint(40, 42, 46)                                                            # the side-stick
+	_bar(kit, Vector3(0.43, -0.72, 2.1), Vector3(0.43, -0.92, 2.16), 0.022)
+	A.block(kit, 0.43, -0.95, 2.17, 0.045, 0.06, 0.05, 1.0)
+	kit.paint(200, 60, 40)
+	A.block(kit, 0.43, -0.985, 2.185, 0.014, 0.012, 0.014, 1.0)                      # the trigger cap
+	# warning and caution lights in a strip under the centre screen, and two standby dials on the knee panel
+	for k in 8:
+		kit.tint = [Color8(230, 70, 50), Color8(240, 180, 40), Color8(80, 220, 120), Color8(90, 170, 255)][k % 4]
+		A.block(kit, -0.14 + k * 0.04, -0.6, 2.52, 0.026, 0.014, 0.01, 1.0)
+	kit.paint(30, 32, 38)
+	for sx in [-1.0, 1.0]:
+		kit.push()
+		kit.translate(sx * 0.2, -0.53, 2.4)
+		kit.rotate_x(-0.5)
+		kit.cyl(0.045, 0.045, 0.02, 16, 2.0)
+		kit.pop()
+	kit.paint(150, 156, 168)                                                         # a light trim along the glare shield
+	_bar(kit, Vector3(-0.53, -0.93, 3.03), Vector3(0.53, -0.93, 3.03), 0.006)
 	kit.pop()
 
 

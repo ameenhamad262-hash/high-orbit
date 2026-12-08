@@ -38,7 +38,9 @@ const TORP_RANGE := 8000.0      # 40 km
 const BOMB_RANGE := 400.0       # 2 km
 const FLAK_RANGE := 1200.0      # 6 km
 const PD_RANGE := 1000.0        # 5 km
-const CARRY := {"flag": [30, 20], "meridian": [6, 4]}
+const CARRY := {"flag": [30, 20], "meridian": [6, 4], "prom": [40, 20]}
+const PROM_RESERVE := 1140                       # the Prometheus carries 1,200 small craft: 60 fly, the rest replace losses
+var prom_reserve := PROM_RESERVE
 
 var crafts: Array = []
 var rounds: Array = []
@@ -118,7 +120,7 @@ func _ready() -> void:
 	for i in 3:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.instance_count = [90, 60, 80][i]
+		mm.instance_count = [140, 90, 80][i]
 		mm.visible_instance_count = 0
 		mm.mesh = meshes[i]
 		var mi := MultiMeshInstance3D.new()
@@ -130,6 +132,13 @@ func _ready() -> void:
 	_cockpit.mesh = pm.cockpit_mesh()
 	_cockpit.visible = false
 	add_child(_cockpit)
+	var lamp := OmniLight3D.new()                       # the cockpit's own soft light, so the panels read in deep space
+	lamp.position = Vector3(0, 0.21, 0.5)
+	lamp.omni_range = 0.6
+	lamp.light_energy = 0.7
+	lamp.light_color = Color(0.72, 0.84, 1.0)
+	lamp.shadow_enabled = false
+	_cockpit.add_child(lamp)
 	reset()
 
 
@@ -141,8 +150,9 @@ func reset() -> void:
 	player = null
 	shard_kills = 0
 	player_kills = 0
+	prom_reserve = PROM_RESERVE
 	for key in CARRY:
-		var sh = G.flag if key == "flag" else G.meridian
+		var sh = _carrier(key)
 		if sh == null:
 			continue
 		for k in CARRY[key][0] + CARRY[key][1]:
@@ -151,6 +161,43 @@ func reset() -> void:
 			c.home = sh
 			_arm(c)
 			crafts.append(c)
+
+
+## the shipyard puts a new fighter aboard a ship that has lost some: the type it is shortest of. Returns the type
+## (-1 = none missing).
+func replace_one(sh) -> int:
+	var key := "flag" if sh == G.flag else ("prom" if sh == G.prom else "meridian")
+	var have := [0, 0]
+	for c: Craft in crafts:
+		if c.side == 0 and c.home == sh and c.state != "dead" and c.type <= ANVIL:
+			have[c.type] += 1
+	var need := [CARRY[key][0] - have[0], CARRY[key][1] - have[1]]
+	if need[0] <= 0 and need[1] <= 0:
+		return -1
+	var c := Craft.new()
+	c.type = KESTREL if need[0] >= need[1] else ANVIL
+	c.home = sh
+	_arm(c)
+	crafts.append(c)
+	return c.type
+
+
+func _carrier(key: String):
+	return G.flag if key == "flag" else (G.prom if key == "prom" else G.meridian)
+
+
+## the Prometheus keeps 60 small craft ready: every one lost is replaced from the 1,140 aboard
+func _prom_refill() -> void:
+	if prom_reserve <= 0 or G.prom == null or not G.prom.present or G.tick % 120 != 0:
+		return
+	var have := 0
+	for c: Craft in crafts:
+		if c.side == 0 and c.home == G.prom and c.state != "dead":
+			have += 1
+	if have < CARRY["prom"][0] + CARRY["prom"][1]:
+		var t := replace_one(G.prom)
+		if t >= 0:
+			prom_reserve -= 1
 
 
 func _arm(c: Craft) -> void:
@@ -222,7 +269,7 @@ func recall() -> int:
 func count(side: int, flying: bool) -> int:
 	var n := 0
 	for c: Craft in crafts:
-		if c.side == side and (c.alive() if flying else c.state != "dead"):
+		if c.side == side and (c.alive() if flying else c.state != "dead") and (c.home == null or c.home.present):
 			n += 1
 	return n
 
@@ -245,6 +292,11 @@ func bays(sh) -> Dictionary:
 			var na := Vector3(s * (B.DECK_Z0 - B.RAMP_A), 0.0, -(B.hp(3, B.DECK_Z0) - B.hp(3, B.RAMP_A))).normalized()
 			var ya := lerpf(B.hp(4, za), B.hp(5, za), 0.49)
 			out["land"].append([Vector3(s * B.hp(3, za), -ya, za) + na * 2.0, na])
+	elif sh.variant == 3:                          # the Prometheus: a launch tube above and a recovery bay below, in
+		for s in [-1.0, 1.0]:                        # each flight-deck sponson's front face
+			var mx: float = (B.MOUTH_X.x + B.MOUTH_X.y) * 0.5
+			out["launch"].append([Vector3(s * mx, -(B.MOUTHS[0][0] + B.MOUTHS[0][1]) * 0.5, B.SPONSON_Z.y + 2.0), Vector3(0, 0, 1)])
+			out["land"].append([Vector3(s * mx, -(B.MOUTHS[1][0] + B.MOUTHS[1][1]) * 0.5, B.SPONSON_Z.y + 2.0), Vector3(0, 0, 1)])
 	elif B.get("open_bays") and B.hangar_z.size() > 0:
 		for s in [-1.0, 1.0]:
 			var zf: float = B.hangar_z[B.hangar_z.size() - 1]
@@ -258,6 +310,7 @@ func bays(sh) -> Dictionary:
 # ================================================================= the step
 func step() -> void:
 	_build_caps()
+	_prom_refill()
 	_alien_waves()
 	var shards: Array = []
 	var ours: Array = []
@@ -353,6 +406,8 @@ func _kill(c: Craft) -> void:
 # ================================================================= the aliens' Shards
 ## a wave of n Shards appears round `at` (the missions send them in without a carrier)
 func spawn_wave(n: int, at: Vector3, spread: float = 1500.0) -> void:
+	if G.no_enemies:                               # (the admin's ENEMIES switch is off)
+		return
 	for k in n:
 		var c := Craft.new()
 		c.type = SHARD
@@ -449,7 +504,7 @@ func _enemy_distance(c: Craft) -> float:
 	var best := 1e12
 	if c.side == 0:
 		var f = G.fleet
-		for i in range(-1, f.escorts.size()):
+		for i in f.target_ids():
 			if f.target_ok(i):
 				best = minf(best, c.p.distance_to(f.target_pos(i)))
 	else:
@@ -476,7 +531,7 @@ func _build_caps() -> void:
 			if G.fleet.target_live(a):
 				_caps.append([a.position, a.position, 700.0, a])
 	var f = G.fleet
-	for i in range(-1, f.escorts.size()):
+	for i in f.target_ids():
 		if f.target_ok(i):
 			var p: Vector3 = f.target_pos(i)
 			_caps.append([p, p, f.target_len(i) * 0.36, null])

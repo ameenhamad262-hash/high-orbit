@@ -60,6 +60,7 @@ var bolt_timer := 200
 var fleet_t := -1                                # frames since J (-1 = no fleet coming)
 var escorts: Array = []
 var tgt_sel := -1
+const PART0 := -10                               # target ids at and below this are TARTARUS's parts (part k = PART0 - k)
 var last_hit := -2                               # which ship hits_enemy() found
 var ring_angle := 0.0
 var beam_t := -1                                 # -1 idle; then charging, then firing
@@ -71,6 +72,9 @@ var face_yaw := 0.0                              # where the carrier wants to po
 var with_carrier := true                         # does the carrier jump in after the escorts?
 var escort_mul := 1.0                            # escorts' shield and hull
 var carrier_armor := 1.0                         # the carrier's hull takes this many times less damage
+var held: Array = []                             # alien arrivals held back while the ENEMIES switch is off
+var carrier_pd := 1.0                            # the share of missiles that get through its point defence
+var carrier_floor := 0.0                         # its hull cannot be shot below this (THROUGH THE BREACH: she must live)
 var dmg_mul := 1.0                               # how hard alien plasma and the beam hit our ships
 var carrier_regen := 0.0                         # shield the carrier gets back per frame, 4 s after its last hit
 var _since_hit := 0
@@ -124,6 +128,9 @@ class Escort:
 	var subs: Array = []                         # battleships: their parts (SHIP_SUBS), 0 = knocked out
 	var post := Vector3.ZERO                     # a place it is attacking (a station): it stays by it ...
 	var post_on := false                         # ... and only turns on our ships that come within 225 km of it
+	var post_ax := 0.0                           # a big station: circle it on an oval this size (0: the usual circle)
+	var post_az := 0.0
+	var post_yaw := 0.0
 	var node: Node3D
 	var shield_mi: MeshInstance3D
 	var shield_mat: ShaderMaterial
@@ -225,9 +232,14 @@ class Escort:
 			vel = np - pos
 			pos = np
 		elif kind == 0 and t > 240:               # destroyers: break formation and circle the ship they attack
-			orbit_a += 0.0022
 			var rr: float = orbit_r * (maxf(1.0, tgt.ks * 0.75) if tgt != null else 1.0)
-			var goal: Vector3 = orbit_c + Vector3(cos(orbit_a) * rr, orbit_h, sin(orbit_a) * rr)
+			var goal: Vector3
+			if tgt == null and post_on and post_ax > 0.0:     # round a big station, outside its shield
+				orbit_a += 0.0022 * 3500.0 / post_ax
+				goal = post + Basis(Vector3.UP, post_yaw) * Vector3(cos(orbit_a) * post_ax, orbit_h, sin(orbit_a) * post_az)
+			else:
+				orbit_a += 0.0022
+				goal = orbit_c + Vector3(cos(orbit_a) * rr, orbit_h, sin(orbit_a) * rr)
 			var want := goal - pos
 			var d := want.length()
 			want = want.normalized() * minf(11.0, d * 0.02 + 2.0)
@@ -244,13 +256,16 @@ class Escort:
 			pos += vel
 		var face: float = atan2(vel.x, vel.z) if vel.length() > 1.5 else atan2(orbit_c.x - pos.x, orbit_c.z - pos.z)
 		yaw = lerp_angle(yaw, face, 0.03)
-		if t > 200 and tgt != null and pos.distance_to(tgt.position) < 18000.0 and (kind == 0 or subs[0] > 0.0):    # plasma at the ship it attacks
+		var aim = tgt
+		if aim == null and post_on:                # no ship of ours near: plasma at the station it is attacking
+			aim = G.stations.site_near(post, 6000.0)
+		if t > 200 and aim != null and pos.distance_to(aim.position) < 18000.0 and (kind == 0 or subs[0] > 0.0):    # plasma at what it attacks
 			bolt_timer -= 1
 			if bolt_timer <= 0:
 				var nose := pos + Vector3(sin(yaw), 0, cos(yaw)) * len * 0.5
-				G.combat.add_bolt(nose, tgt, kind == 1)
+				G.combat.add_bolt(nose, aim, kind == 1)
 				if kind == 1:                     # the battleships fire pairs of heavy bolts
-					G.combat.add_bolt(nose + G.rand_dir() * 60.0, tgt, true)
+					G.combat.add_bolt(nose + G.rand_dir() * 60.0, aim, true)
 				G.sfx.play_at("plasma", nose, 0.0 if kind == 0 else 3.0, 1.0 if kind == 0 else 0.8)
 				G.fx.blast(nose, 60 if kind == 0 else 110, 18, Color8(120, 255, 220))
 				bolt_timer = randi_range(110, 190) if kind == 0 else randi_range(100, 170)
@@ -389,6 +404,9 @@ func fleet_point(base: Vector3, o: Vector3, spread: float, yw: float = INF) -> V
 ## J (and the missions): the fleet jumps in. kinds = the escorts' classes (0 destroyer, 1 battleship); carrier = does
 ## the carrier come last (10 seconds after the first escort)?
 func start_fleet(kinds: Array = [0, 0, 0, 0, 0, 1, 1, 1], carrier: bool = true) -> void:
+	if G.no_enemies:                               # (the admin's ENEMIES switch: kept until it is turned back on)
+		held.append(["fleet", kinds.duplicate(), carrier, enemy_start, enemy_rest])
+		return
 	clear_escorts()
 	fleet_t = 0
 	enemy_t = -1
@@ -403,6 +421,9 @@ func start_fleet(kinds: Array = [0, 0, 0, 0, 0, 1, 1, 1], carrier: bool = true) 
 ## more ships jump in: from `start`, stopping round `rest`, `delay` frames from now. Destroyers take the front places
 ## of the formation, battleships the ones behind.
 func add_group(kinds: Array, start: Vector3, rest: Vector3, delay: int = 0) -> void:
+	if G.no_enemies:
+		held.append(["group", kinds.duplicate(), start, rest, delay])
+		return
 	if fleet_t < 0:
 		fleet_t = 0
 		with_carrier = false
@@ -434,6 +455,27 @@ func add_group(kinds: Array, start: Vector3, rest: Vector3, delay: int = 0) -> v
 
 
 ## alien ships still to fight: arrived or on their way, not destroyed and not jumping away (the carrier counts)
+## the carrier jumps in now, from start to rest (a mission's last wave)
+func bring_carrier(start: Vector3, rest: Vector3) -> void:
+	if G.no_enemies:
+		held.append(["carrier", start, rest])
+		return
+	enemy_start = start
+	enemy_rest = rest
+	with_carrier = true
+	enemy_t = 0
+	enemy_alive = true
+	enemy_shield = 100.0
+	enemy_hull = 100.0
+	carrier_subs = [100.0, 100.0, 100.0, 100.0]
+	boom_t = -1
+	bolt_timer = 240
+	beam_cool = 540
+	beam_t = -1
+	G.main.say("The carrier is here!")
+	G.sfx.play_at("jump", enemy_start, 8.0, 0.7)
+
+
 func hostiles_left() -> int:
 	var n := 0
 	for e in escorts:
@@ -442,6 +484,45 @@ func hostiles_left() -> int:
 	if with_carrier and fleet_t >= 0 and boom_t < 0 and (enemy_alive or fleet_t < CARRIER_JUMP_AT):
 		n += 1
 	return n
+
+
+## the admin's ENEMIES switch. Off: every alien ship there is jumps away (the Shards just vanish) and new ones are
+## held back. On: the ones held back arrive after all, in order, so a mission carries on where it was.
+func set_enemies(on: bool) -> void:
+	G.no_enemies = not on
+	if not on:
+		for i in escorts.size():
+			var e = escorts[i]
+			if e.alive and e.boom_t < 0 and not e.leaving and e.t >= 0:
+				e.leaving = true
+				e.leave_t = -1 - i * 8
+			elif e.t < 0:
+				e.gone = true
+		if enemy_alive:
+			G.theatre.flashes.append([enemy_pos(), 0, 2.0])
+			enemy_alive = false
+			kill_pending = false
+			beam_t = -1
+			beam_tgt = null
+			carrier.visible = false
+		for c in G.wing.crafts:
+			if c.side == 1 and c.alive():
+				c.state = "dead"
+		G.main.say("ENEMIES OFF: the aliens have jumped away")
+		return
+	var h: Array = held.duplicate()
+	held.clear()
+	for x in h:
+		match x[0]:
+			"fleet":
+				enemy_start = x[3]
+				enemy_rest = x[4]
+				start_fleet(x[1], x[2])
+			"group":
+				callv("add_group", x.slice(1))
+			"carrier":
+				callv("bring_carrier", x.slice(1))
+	G.main.say("ENEMIES ON" + (": the aliens that were held back are coming" if h.size() > 0 else ""))
 
 
 func clear_escorts() -> void:
@@ -743,7 +824,7 @@ func hurt_enemy(shield_dmg: float, hull_dmg: float, at: Vector3 = Vector3.INF) -
 	else:
 		if at != Vector3.INF:
 			_hit_parts(-1, at, hull_dmg)
-		enemy_hull = maxf(0.0, enemy_hull - hull_dmg / carrier_armor)
+		enemy_hull = maxf(carrier_floor, enemy_hull - hull_dmg / carrier_armor)
 		if enemy_hull <= 0.0:
 			kill_pending = true
 
@@ -768,6 +849,9 @@ func destroy_enemy() -> void:
 
 ## a hit on escort i: the shield takes it while it lasts, then the hull
 func escort_strike(i: int, at: Vector3, shield_dmg: float, hull_dmg: float) -> void:
+	if i <= PART0:
+		G.tartarus.strike(PART0 - i, at, maxf(shield_dmg, hull_dmg))
+		return
 	var e = escorts[i]
 	if not e.alive:
 		return
@@ -789,6 +873,9 @@ func escort_strike(i: int, at: Vector3, shield_dmg: float, hull_dmg: float) -> v
 
 ## the same without effects (the point-defence guns chip away at it every frame)
 func escort_damage(i: int, shield_dmg: float, hull_dmg: float) -> void:
+	if i <= PART0:
+		G.tartarus.strike(PART0 - i, Vector3.INF, maxf(shield_dmg, hull_dmg))
+		return
 	var e = escorts[i]
 	if not e.alive:
 		return
@@ -819,6 +906,8 @@ func part_hp(i: int) -> Array:
 
 ## where part k of ship i is, in the world
 func part_point(i: int, k: int) -> Vector3:
+	if i <= PART0:
+		return target_pos(i)
 	if i == -1:
 		return carrier_point(CARRIER_SUBS[k][1])
 	var e = escorts[i]
@@ -873,7 +962,18 @@ func next_part() -> void:
 
 
 # ================================================================= targets
+## every target id there is now: the carrier, the escorts, and TARTARUS's parts in the last mission
+func target_ids() -> Array:
+	var l: Array = range(-1, escorts.size())
+	if G.tartarus != null and G.tartarus.active:
+		for k in G.tartarus.parts.size():
+			l.append(PART0 - k)
+	return l
+
+
 func target_ok(i: int) -> bool:
+	if i <= PART0:
+		return G.tartarus != null and G.tartarus.targetable(PART0 - i)
 	if i == -1:
 		return enemy_alive and enemy_t >= 30 and boom_t < 0
 	if i < 0 or i >= escorts.size():
@@ -882,7 +982,16 @@ func target_ok(i: int) -> bool:
 	return e.alive and e.t >= 30 and not e.leaving
 
 
+## a target our shots can hurt now (not one of TARTARUS's parts while something still guards it)
+func target_hurtable(i: int) -> bool:
+	if not target_ok(i):
+		return false
+	return i > PART0 or G.tartarus.vulnerable(G.tartarus.parts[PART0 - i])
+
+
 func target_pos(i: int) -> Vector3:
+	if i <= PART0:
+		return G.tartarus.parts[PART0 - i].pos
 	if i == tgt_sel and sub_sel >= 0:            # aiming at a part of it
 		var hp: Array = part_hp(i)
 		if sub_sel < hp.size() and hp[sub_sel] > 0.0:
@@ -891,10 +1000,14 @@ func target_pos(i: int) -> Vector3:
 
 
 func target_len(i: int) -> float:
+	if i <= PART0:
+		return G.tartarus.parts[PART0 - i].r * 2.5
 	return 3000.0 if i == -1 else escorts[i].len
 
 
 func target_name(i: int) -> String:
+	if i <= PART0:
+		return G.tartarus.parts[PART0 - i].name
 	if i == -1:
 		return "ALIEN CARRIER"
 	var k: int = escorts[i].kind
@@ -912,8 +1025,8 @@ func current_target() -> int:
 	var best := -2
 	var bd := 1e12
 	var wp: Vector3 = G.war.position
-	for i in range(-1, escorts.size()):
-		if not target_ok(i):
+	for i in target_ids():
+		if not target_hurtable(i):
 			continue
 		var d := wp.distance_to(target_pos(i))
 		if d < bd:
@@ -925,9 +1038,11 @@ func current_target() -> int:
 
 
 func next_target() -> void:                      # T
-	var n := escorts.size() + 1
+	var ids: Array = target_ids()
+	var n := ids.size()
+	var at: int = maxi(ids.find(tgt_sel), 0)
 	for k in range(1, n + 1):
-		var i := ((tgt_sel + 1 + k) % n) - 1
+		var i: int = ids[(at + k) % n]
 		if target_ok(i):
 			tgt_sel = i
 			sub_sel = -1
@@ -944,6 +1059,11 @@ func hits_enemy(w: Vector3) -> bool:
 		var e = escorts[i]
 		if e.alive and e.t >= 0 and e.inside(w):
 			last_hit = i
+			return true
+	if G.tartarus != null and G.tartarus.active:
+		var k: int = G.tartarus.inside(w)
+		if k >= 0:
+			last_hit = PART0 - k
 			return true
 	return false
 
@@ -973,7 +1093,7 @@ func hits_carrier(w: Vector3) -> bool:
 func target_ahead(p: Vector3, dir: Vector3, min_dot: float) -> int:
 	var best := -2
 	var bd := min_dot
-	for i in range(-1, escorts.size()):
+	for i in target_ids():
 		if not target_ok(i):
 			continue
 		var d := (target_pos(i) - p).normalized().dot(dir)
@@ -990,6 +1110,9 @@ func reset() -> void:
 	with_carrier = true
 	escort_mul = 1.0
 	carrier_armor = 1.0
+	held.clear()
+	carrier_floor = 0.0
+	carrier_pd = 1.0
 	dmg_mul = 1.0
 	carrier_regen = 0.0
 	_since_hit = 0

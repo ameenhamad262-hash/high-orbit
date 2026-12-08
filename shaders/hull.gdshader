@@ -17,6 +17,8 @@
 //   2 = fittings, greebles            3 = plain metal (domes, masts)
 //   4 = missile pod floor (launch tubes)   5 = hangar door
 //
+// holes[]: the hangar openings, where the plating is cut away so the room built behind it shows (bay_build.gd).
+//
 // Battle damage: burns[] are scorched craters with glowing edges (xyz = centre in the ship's own space, w = radius in
 // whole units + heat as the fraction). A wreck piece is the same mesh drawn twice with a cut: cut_side +1 keeps the
 // part in front of the jagged line at cut_z, -1 the part behind it. Through the cut you see the dark, glowing inside.
@@ -34,6 +36,8 @@ uniform int style = 0;
 uniform vec4 band_z = vec4(0.0);  // livery: two bands round the hull, from x to y and from z to w (ship space z)
 uniform vec4 burns[24];
 uniform int burn_n = 0;
+uniform vec4 holes[36];          // the hangar openings (bay_build.gd): per hole, the centre (w: half the thickness cut),
+uniform int hole_n = 0;          // the across axis (w: half width) and the down axis (w: half height), ship space
 instance uniform vec4 accent : instance_index(0) = vec4(0.0);   // the ship's livery colour (rgb) and how strongly it is painted
 instance uniform float cut_side : instance_index(1) = 0.0;
 instance uniform float cut_z : instance_index(2) = 0.0;
@@ -251,12 +255,27 @@ vec3 door_detail(vec2 uv, float px, out vec3 emis) {
 	return vec3(h, -0.15 * slat, 0.0);
 }
 
+// inside one of the hangar openings: the plating is cut away there, and the room behind it shows (bay_build.gd)
+bool in_hole(vec3 p) {
+	for (int i = 0; i < hole_n; i++) {
+		vec4 c = holes[i * 3];
+		vec4 u = holes[i * 3 + 1];
+		vec4 v = holes[i * 3 + 2];
+		vec3 d = p - c.xyz;
+		if (abs(dot(d, u.xyz)) < u.w && abs(dot(d, v.xyz)) < v.w && abs(dot(d, normalize(cross(u.xyz, v.xyz)))) < c.w) {
+			return true;
+		}
+	}
+	return false;
+}
+
 // the jagged line where a broken ship tore apart (the same for both halves, so they fit together)
 float tear(vec2 p) {
 	return (vn(p * 0.035) * 2.0 - 1.0) * 30.0 + (vn(p * 0.12 + 7.0) * 2.0 - 1.0) * 10.0;
 }
 
 void fragment() {
+	if (hole_n > 0 && in_hole(lpos)) discard;
 	float edge = 0.0;
 	if (cut_side != 0.0) {
 		float cz = cut_z + tear(lpos.xy);

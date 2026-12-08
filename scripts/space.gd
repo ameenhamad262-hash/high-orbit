@@ -28,6 +28,8 @@ var moon_pivot: Node3D
 var bodies: Array = []
 var sky_bodies: Array = []                      # [node, offset from the camera]
 var earth_mat: ShaderMaterial
+var atmo_mat: ShaderMaterial
+var alien_world := false                          # the planet below is Tartarus (mission 15)
 var planet_spin := 0.0
 var cloud_spin := 0.0
 var moon_angle := 1.95
@@ -116,6 +118,7 @@ func build() -> void:
 	clouds = _sphere(PLANET_R * 1.0035, 256, 128, cm)
 	planet_root.add_child(clouds)
 	var am := ShaderMaterial.new()
+	atmo_mat = am
 	am.shader = load("res://shaders/atmosphere.gdshader")
 	am.set_shader_parameter("sun_world", sd)
 	am.set_shader_parameter("falloff", 7.0)
@@ -230,6 +233,18 @@ func set_quality(q: int) -> void:
 
 
 ## the ship we command is bigger (the flagship): the shadows must reach further
+## the world below: home, or TARTARUS (the aliens' world, for the last mission)
+func set_world(tartarus: bool) -> void:
+	alien_world = tartarus
+	earth_mat.set_shader_parameter("alien", 1.0 if tartarus else 0.0)
+	earth_mat.set_shader_parameter("haze", Color(0.55, 0.3, 0.75) if tartarus else Color(0.36, 0.6, 1.0))
+	(clouds.material_override as ShaderMaterial).set_shader_parameter("tint", Color(0.8, 0.62, 0.95) if tartarus else Color(1, 1, 1))
+	atmo_mat.set_shader_parameter("color", Color(0.45, 0.85, 0.55) if tartarus else Color(0.33, 0.58, 1.0))
+	moon_pivot.visible = not tartarus
+	for b in sky_bodies:
+		(b[0] as Node3D).visible = not tartarus
+
+
 func set_ship_scale(k: float) -> void:
 	sun.directional_shadow_max_distance = 7000.0 * k
 	sun.shadow_normal_bias = 1.5 * sqrt(k)

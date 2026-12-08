@@ -7,6 +7,8 @@ extends Node3D
 ##               shown three times bigger (the node is scaled by 3) = 16 km. Its main gun is inside the hull.
 ##   variant 2 = Lance class destroyer: 520 units = 2.6 km (destroyer_build.gd). One is built, hidden, as the model
 ##               the support fleet's six destroyers are copied from.
+##   variant 3 = ESV PROMETHEUS, the 35 km battle carrier built in the Forge (prom_build.gd): built about 990 units long
+##               and shown seven times bigger. Her main gun is PYRPHOROS, the spinal laser.
 ##
 ## Ship space is Godot's: +z forward (the main gun points that way), +y UP, x sideways. (The Processing version had
 ## +y pointing DOWN, so numbers copied from it have their y turned round.)
@@ -24,6 +26,7 @@ const Build = preload("res://scripts/warship_build.gd")
 const FlagBuild = preload("res://scripts/flagship_build.gd")
 const DestroyerBuild = preload("res://scripts/destroyer_build.gd")
 const CruiserBuild = preload("res://scripts/cruiser_build.gd")
+const PromBuild = preload("res://scripts/prom_build.gd")
 
 const BASE_YAW := PI / 2                    # the Meridian starts pointing along +x
 const DIE_FRAMES := 300                     # from zero hull to the reactor going
@@ -42,6 +45,7 @@ var regen := 0.04                           # shield regained per frame
 var max_speed := 16.0
 var turn_rate := 0.008
 var charge_frames := 100
+var cool_frames := 160                     # after a shot: frames before the main gun can charge again
 var present := true                         # the flagship is not in the battle until the support fleet jumps in
 var controlled := true                      # the player flies it: G.war is the controlled ship
 var cut_z := -20.0                          # where it breaks in two (ship space)
@@ -100,7 +104,7 @@ var builder
 var hull_mi: MeshInstance3D
 var gun: Node3D
 var gun_mi: MeshInstance3D
-var turret_mm: MultiMeshInstance3D
+
 var plumes: Array = []                      # [node, engine data]
 var engine_light: OmniLight3D
 var gun_light: OmniLight3D
@@ -113,7 +117,8 @@ var mat_gun: StandardMaterial3D
 var mat_ring: ShaderMaterial
 var mat_bore: ShaderMaterial
 var mat_shield: ShaderMaterial
-var mat_bay: ShaderMaterial
+var mat_bayin: ShaderMaterial               # the hangar rooms behind the openings (bay_build.gd)
+var mat_field: ShaderMaterial               # the fields across them
 var plume_mats: Array = []
 
 
@@ -126,11 +131,15 @@ class Turret:
 	var s: float
 	var flash := 0.0
 	var locked := false
+	var spin := 0.0                             # the rotary gun's barrels
+	var spin_v := 0.0
+	var head: MeshInstance3D                    # its housing, and the gun that spins in it
+	var gun: MeshInstance3D
 
 	func _init(p: Vector3, nn: Vector3, size: float) -> void:
 		pos = p
 		n = nn.normalized()
-		aim = n
+		aim = (n + Vector3(0, 0, 1.4)).normalized() if absf(n.z) < 0.5 else n     # at rest: pointing forward
 		s = size
 
 	## tl = the target in ship space (or null), threat = a plasma bolt is close: shoot!
@@ -146,6 +155,12 @@ class Turret:
 		flash *= 0.55
 		if threat and locked and (G.tick + idx * 3) % 5 == 0:
 			flash = 1.0
+		spin_v = lerpf(spin_v, 0.9 if threat and locked else 0.0, 0.08)     # spins up to fire, runs down after
+		spin += spin_v
+
+	## the pivot: above the barbette it turns on
+	func pivot() -> Vector3:
+		return pos + n * 1.5 * s
 
 
 ## A big gun. kind 0 = a fixed black tube that fires straight ahead (the Meridian's bow rail cannons / secondary MACs).
@@ -355,6 +370,26 @@ func setup(v: int) -> void:
 		sh = Vector3(190, 178, 630)
 		sh_cy = 40.0
 		accent = Vector4(0.80, 0.62, 0.26, 0.85)    # gold
+	elif v == 3:
+		ks = 7.0
+		ship_name = "ESV PROMETHEUS"
+		hull_no = "PX-01"
+		ship_class = "BATTLE CARRIER"
+		length_km = 35
+		rail_name = "HEAVY LASERS"
+		firepower = 1.1                            # her guns and missiles; PYRPHOROS hits with combat.PYRPHOROS_POWER
+		toughness = 0.1
+		regen = 0.1
+		max_speed = 11.0
+		turn_rate = 0.0028
+		charge_frames = 240
+		cool_frames = 1020                         # PYRPHOROS: the collars need seventeen seconds to cool
+		present = false
+		controlled = false
+		cut_z = 40.0
+		sh = Vector3(150, 120, 545)
+		sh_cy = 0.0
+		accent = Vector4(0.95, 0.42, 0.12, 0.0)     # (her ember stripe is lit, not painted)
 	elif v == 2:
 		accent = Vector4(0.66, 0.1, 0.07, 0.9)      # red chevrons
 		ship_name = "DD LANCE"
@@ -373,7 +408,10 @@ func setup(v: int) -> void:
 # ================================================================= building
 func build() -> void:
 	_make_materials()
-	builder = FlagBuild.new(self) if variant == 1 else (DestroyerBuild.new(self) if variant == 2 else CruiserBuild.new(self))
+	if variant == 3:
+		builder = PromBuild.new(self)
+	else:
+		builder = FlagBuild.new(self) if variant == 1 else (DestroyerBuild.new(self) if variant == 2 else CruiserBuild.new(self))
 	if variant != 2:                                 # the main gun is inside the hull: its muzzle is in the bow face
 		gun_y = -builder.muzzle_y()
 		gun_z0 = builder.bow_z() - builder.bore_len
@@ -386,9 +424,15 @@ func build() -> void:
 	hull_mi = MeshInstance3D.new()
 	hull_mi.name = "Hull"
 	hull_mi.mesh = kit.commit({"hull": mat_hull, "window": mat_window, "engine": mat_engine, "strip": mat_strip,
-		"gunring": mat_ring, "bore": mat_bore, "gun": mat_gun, "bay": mat_bay})
+		"gunring": mat_ring, "bore": mat_bore, "gun": mat_gun, "bayin": mat_bayin, "field": mat_field})
 	add_child(hull_mi)
 	hull_mi.set_instance_shader_parameter("accent", accent)
+	var hv: Array = builder.holes.duplicate()        # the hangar openings cut in the plating
+	var hn := hv.size() / 3
+	while hv.size() < 36:
+		hv.append(Vector4.ZERO)
+	mat_hull.set_shader_parameter("holes", hv.slice(0, 36))
+	mat_hull.set_shader_parameter("hole_n", mini(hn, 12))
 	print(ship_name, " hull: ", kit.vertex_count(), " vertices")
 	_build_moving_parts()
 	_build_plumes()
@@ -425,9 +469,9 @@ func _make_materials() -> void:
 	mat_bore = ShaderMaterial.new()
 	mat_bore.shader = load("res://shaders/bore.gdshader")
 	# every class has its own paint, detail style and livery bands (hull.gdshader)
-	mat_hull.set_shader_parameter("style", variant)
+	mat_hull.set_shader_parameter("style", 1 if variant == 3 else variant)
 	mat_hull.set_shader_parameter("band_z", [Vector4(296, 326, 340, 347), Vector4(330, 368, 382, 388),
-		Vector4(150, 178, -236, -222)][variant])
+		Vector4(150, 178, -236, -222), Vector4(0, 0, 0, 0)][variant])
 	if variant == 2:                                 # the destroyers: blue-grey
 		mat_hull.set_shader_parameter("paint", Color(0.33, 0.37, 0.43))
 		mat_strip.set_shader_parameter("color", Color(0.75, 0.22, 0.12))
@@ -436,8 +480,16 @@ func _make_materials() -> void:
 		mat_strip.set_shader_parameter("color", Color(0.12, 0.42, 0.75))
 		mat_ring.set_shader_parameter("glow", Color(0.45, 0.72, 1.0))
 		mat_bore.set_shader_parameter("glow", Color(0.6, 0.8, 1.0))
-	mat_bay = ShaderMaterial.new()
-	mat_bay.shader = load("res://shaders/bay.gdshader")
+	if variant == 3:                                 # the Prometheus: her plates carry the ivory and gunmetal, an ember stripe
+		mat_hull.set_shader_parameter("paint", Color(0.66, 0.66, 0.65))
+		mat_strip.set_shader_parameter("color", Color(1.0, 0.42, 0.12))
+		mat_ring.set_shader_parameter("glow", Color(0.45, 0.72, 1.0))
+		mat_bore.set_shader_parameter("glow", Color(0.6, 0.85, 1.0))
+	mat_bayin = ShaderMaterial.new()
+	mat_bayin.shader = load("res://shaders/bayroom.gdshader")
+	mat_field = ShaderMaterial.new()
+	mat_field.shader = load("res://shaders/field.gdshader")
+	mat_field.render_priority = 1
 	mat_shield = ShaderMaterial.new()
 	mat_shield.shader = load("res://shaders/shield.gdshader")
 
@@ -446,6 +498,9 @@ func _make_materials() -> void:
 func _place_parts() -> void:
 	if variant == 1:
 		_place_flagship_parts()
+		return
+	if variant == 3:
+		_place_prom_parts()
 		return
 	if variant == 2:
 		_place_destroyer_parts()
@@ -470,6 +525,10 @@ func _place_parts() -> void:
 	for s in [-1, 1]:
 		for z in [-300.0, -40.0, 200.0]:
 			batteries.append(Battery.new(1, Vector3(s * 118, 0, z), Vector3(s, 0, 0), 8.0))
+	# and four deck turrets stepping down the bow, beside the coil trench
+	for g in [[300.0, 34.0, 6.0], [365.0, 30.0, 5.4]]:
+		for s in [-1, 1]:
+			batteries.append(Battery.new(1, Vector3(s * g[1], -B.hp(2, g[0]), g[0]), Vector3(0, 1, 0), g[2]))
 	# missile pods: on the deck, on the sides and under the keel; the warhead silo beside the tower
 	for s in [-1, 1]:
 		for z in [-280.0, -130.0, 20.0, 170.0]:
@@ -488,7 +547,7 @@ func _place_flagship_parts() -> void:
 	var B = builder
 	var ts := 3.5
 	for s in [-1, 1]:
-		for z in [-400.0, -250.0, -90.0, 30.0, 170.0, 250.0, 330.0]:
+		for z in [-400.0, -250.0, -90.0, 30.0, 170.0, 250.0, 455.0]:
 			turrets.append(Turret.new(Vector3(s * (B.hp(1, z) - 12.0), -B.hp(2, z), z), Vector3(0, 1, 0), ts))
 		for z in [-280.0, -120.0, 40.0, 170.0]:              # on the shoulders over the flight decks
 			turrets.append(Turret.new(Vector3(s * 124.0, 59.7, z), Vector3(s * 0.6, 0.8, 0), ts))
@@ -500,18 +559,59 @@ func _place_flagship_parts() -> void:
 	for z in [-160.0, 110.0]:                                # the four heavy lasers, beside the coil trench
 		for s in [-1, 1]:
 			batteries.append(Battery.new(2, Vector3(s * 40.0, -B.hp(2, z), z), Vector3(0, 1, 0), 11.0))
+	for g in [[300.0, 38.0, 9.0], [400.0, 34.0, 8.0]]:      # and four more stepping down the bow as it narrows
+		for s in [-1, 1]:
+			batteries.append(Battery.new(2, Vector3(s * g[1], -B.hp(2, g[0]), g[0]), Vector3(0, 1, 0), g[2]))
 	for s in [-1, 1]:
 		batteries.append(Battery.new(1, Vector3(s * (B.hp(3, -435.0) + 6.0), 0, -435.0), Vector3(s, 0, 0), 9.0))
 		for z in [-280.0, -140.0, 0.0, 140.0]:
 			batteries.append(Battery.new(1, Vector3(s * (B.DECK_XO + 6.0), -8.0, z), Vector3(s, 0, 0), 9.0))
 	for s in [-1, 1]:
-		for z in [-240.0, -60.0, 30.0, 210.0, 300.0]:
-			pods.append(MissilePod.new(0, Vector3(s * 52, -B.hp(2, z), z), false))
+		for z in [-240.0, -60.0, 30.0, 210.0, 355.0]:
+			pods.append(MissilePod.new(0, Vector3(s * (52.0 if z < 300.0 else 50.0), -B.hp(2, z), z), false))
 		for z in [-440.0, 300.0]:
 			pods.append(MissilePod.new(1, Vector3(s * B.hp(3, z), -24, z), false))
 		for z in [-350.0, -180.0, -20.0, 140.0, 300.0]:
 			pods.append(MissilePod.new(2, Vector3(s * 24, -B.hp(7, z), z), false))
 	pods.append(MissilePod.new(0, Vector3(-60, -B.hp(2, -300.0), -300), true))
+
+
+## The Prometheus: point defence along both edges of her spine, on the engine section, the sponsons and under the
+## keel; eight heavy lasers (six on the deck, two under the keel); eight broadside casemates under the flight decks;
+## missile pods beside the spine and on her sides (the 80 hatches on the spine are drawn with the hull) and a warhead.
+func _place_prom_parts() -> void:
+	var B = builder
+	var ts := 3.0
+	for s in [-1, 1]:
+		var z := -290.0
+		while z < 470.0:
+			if not (z > B.ACROPOLIS_Z.x - 12.0 and z < B.ACROPOLIS_Z.y + 12.0) and not (z > B.BANK_Z.x - 8.0 and z < B.BANK_Z.y + 8.0):
+				var sp: Vector2 = B.spine_at(z)
+				turrets.append(Turret.new(Vector3(s * (sp.x * 0.8 - 3.0), -sp.y, z), Vector3(0, 1, 0), ts))
+			z += 46.0
+		for z2 in [-450.0, -405.0]:
+			turrets.append(Turret.new(Vector3(s * 38.0, -B.hp(2, z2), z2), Vector3(0, 1, 0), ts))
+		for z2 in [-220.0, -60.0, 100.0]:
+			turrets.append(Turret.new(Vector3(s * 90.0, -B.SPONSON_Y.x, z2), Vector3(0, 1, 0), ts))
+		for z2 in [-430.0, 330.0, 420.0]:
+			turrets.append(Turret.new(Vector3(s * 20.0, -B.hp(7, z2), z2), Vector3(0, -1, 0), ts))
+	for z in [-278.6, -207.1]:
+		for s in [-1, 1]:
+			batteries.append(Battery.new(2, Vector3(s * 50.0, -B.hp(2, z), z), Vector3(0, 1, 0), 10.0))
+	for s in [-1, 1]:
+		batteries.append(Battery.new(2, Vector3(s * 36.0, -B.hp(2, 330.0), 330.0), Vector3(0, 1, 0), 8.0))
+	batteries.append(Battery.new(2, Vector3(0, -B.hp(7, -407.0), -407.0), Vector3(0, -1, 0), 9.0))
+	batteries.append(Battery.new(2, Vector3(0, -B.hp(7, 358.6), 358.6), Vector3(0, -1, 0), 7.0))
+	for s in [-1, 1]:
+		for z in [-199.0, -102.0, -4.0, 93.0]:
+			batteries.append(Battery.new(1, Vector3(s * (B.hp(3, z) + 6.0), -20.6, z), Vector3(s, 0, 0), 8.0))
+	for s in [-1, 1]:
+		for z in [70.0, 130.0, 190.0, 250.0]:
+			pods.append(MissilePod.new(0, Vector3(s * 50.0, -B.hp(2, z), z), false))
+		for z in [200.0, 255.0, 310.0]:
+			pods.append(MissilePod.new(1, Vector3(s * B.hp(3, z), 0.0, z), false))
+		pods.append(MissilePod.new(2, Vector3(s * 24.0, -B.hp(7, 380.0), 380.0), false))
+	pods.append(MissilePod.new(0, Vector3(-48, -B.hp(2, -340.0), -340.0), true))
 
 
 ## A Lance class destroyer: 16 point-defence turrets, twin rail guns along the ram bow, two deck turrets, 9 pods.
@@ -560,6 +660,8 @@ func _keep_clear() -> void:
 			B.no_parts(s * 96, s * 158, -60, 40, B.RAMP_A - 6, B.DECK_Z0 + 6)       # the recovery bays
 			B.no_parts(s * 96, s * 158, -60, 40, B.DECK_ZF - 6, B.RAMP_F + 6)       # the launch tubes
 			B.no_parts(s * 145, s * 160, -26, 2, -150, 30)                          # the name
+	elif variant == 3:
+		pass                                                        # (prom_build.gd keeps its own places clear)
 	elif variant == 2:
 		B.no_parts(-22, 22, -130, -30, -245, -80)                   # the tower and the fin
 		B.no_parts(-30, 30, -60, -30, 10, 115)                      # the deck turrets
@@ -592,6 +694,9 @@ func _nav_points() -> Dictionary:
 	if variant == 2:
 		return {"side": Vector3(B.hp(3, -40.0) + 1.0, 0, -40), "bow_z": 200.0, "bow_y": 0.0, "mast": Vector3(-4, 132, -130),
 			"stern": Vector3(0, 38, -252), "tip": Vector3(0, 2, 272), "bridge": Vector3(0, 92, -112)}
+	if variant == 3:
+		return {"side": Vector3(100.6, 5, -60), "bow_z": 470.0, "bow_y": 0.0, "mast": Vector3(0, 120.6, -64),
+			"stern": Vector3(0, 50, -490), "tip": Vector3(0, 1.1, 500), "bridge": Vector3(0, 92, -64)}
 	if variant == 1:
 		return {"side": Vector3(150.6, 20, 80), "bow_z": 430.0, "bow_y": 20.0, "mast": Vector3(-16, 294, -404),
 			"stern": Vector3(0, 84, -482), "tip": Vector3(0, 41, B.prow_tip + 2.0), "bridge": Vector3(0, 194, -355)}
@@ -666,16 +771,20 @@ func _build_moving_parts() -> void:
 			continue
 		mi.mesh = rail_mesh if b.kind == 0 else laser_mesh
 		b.node.add_child(mi)
-	# point-defence turret heads: one MultiMesh (one draw call for all of them)
+	# point-defence turrets: a housing and a rotary gun each (one mesh of each, shared)
 	kit = MeshKit.new()
 	builder.build_turret_head(kit)
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = kit.commit(mats)
-	mm.instance_count = turrets.size()
-	turret_mm = MultiMeshInstance3D.new()
-	turret_mm.multimesh = mm
-	add_child(turret_mm)
+	var pd_head := kit.commit(mats)
+	kit = MeshKit.new()
+	builder.build_turret_gun(kit)
+	var pd_gun := kit.commit(mats)
+	for tu in turrets:
+		tu.head = MeshInstance3D.new()
+		tu.head.mesh = pd_head
+		add_child(tu.head)
+		tu.gun = MeshInstance3D.new()
+		tu.gun.mesh = pd_gun
+		add_child(tu.gun)
 	# blast doors: two per pod
 	for i in pods.size():
 		var p = pods[i]
@@ -778,6 +887,9 @@ func _build_labels() -> void:
 	if variant == 1:
 		name_pos = Vector3(B.DECK_XO + 0.7, 14, -60)
 		num_z = 400.0
+	elif variant == 3:
+		name_pos = Vector3(B.SPONSON_X.y + 0.7, 2.0, -30)
+		num_z = 420.0
 	elif variant == 2:                               # where the side is straight, so the name lies flat on it
 		name_pos = Vector3(B.hp(3, 75.0) + 0.8, 0, 75)     # (turned to follow the side as it narrows to the bow)
 		num_z = 120.0
@@ -872,7 +984,7 @@ func _fly() -> void:
 				target = yaw_to(G.fleet.target_pos(ft))
 			elif G.fleet.enemy_t >= 0:
 				target = yaw_to(G.fleet.enemy_rest)
-		yaw = lerp_angle(yaw, target, 0.03 if variant == 1 else 0.045)
+		yaw = lerp_angle(yaw, target, 0.03 if variant == 1 else (0.02 if variant == 3 else 0.045))
 		speed *= 0.95
 		climb *= 0.9
 		yaw_rate = 0.0
@@ -902,17 +1014,29 @@ func _fly() -> void:
 	thrust_vis = lerpf(thrust_vis, thr, 0.1)
 
 
-## when the player commands the flagship, the Meridian (if she survived) joins it
+## when the player commands the flagship, the Meridian (if she survived) joins it; when the player commands the
+## Prometheus, the Dawnbreaker does too
 func following() -> bool:
-	var f = G.flag
-	return variant == 0 and G.war == f and f.present and f.alive
+	var l = G.war
+	if l == self or not (l.present and l.alive) or l.wrecked:
+		return false
+	if l == G.flag:
+		return variant == 0
+	return l == G.prom and (variant == 0 or variant == 1)
+
+
+## her station on the flagship we command
+func _station() -> Vector3:
+	if G.war == G.prom:
+		return Vector3(9000, -900, -2500) if variant == 0 else Vector3(-10500, 700, -3500)
+	return Vector3(3600, -400, -500)
 
 
 ## sail to a station on the flagship's left flank and keep it: turn towards it while far away, then hold the
 ## flagship's heading and speed
 func _follow() -> void:
-	var f = G.flag
-	var goal: Vector3 = f.position + Basis(Vector3.UP, f.yaw) * Vector3(3600, -400, -500)
+	var f = G.war
+	var goal: Vector3 = f.position + Basis(Vector3.UP, f.yaw) * _station()
 	var to := goal - position
 	var d := Vector2(to.x, to.z).length()
 	var fwd := Vector3(sin(f.yaw), 0, cos(f.yaw))
@@ -974,7 +1098,7 @@ func _update_cannon() -> void:
 	elif cannon_state == 2:
 		cannon_t += 1
 		cannon_charge = clampf(1.0 - cannon_t / 40.0, 0.0, 1.0)
-		if cannon_t >= 160:
+		if cannon_t >= cool_frames:
 			cannon_state = 0
 			cannon_t = 0
 	else:
@@ -1335,12 +1459,12 @@ func sync_visuals() -> void:
 	if wrecked:
 		return
 	scale = Vector3(ks, ks, ks * stretch)
-	var lk := lights_k if not alive else 1.0
+	var lk := lights_k if (not alive or variant == 3) else 1.0
 	mat_hull.set_shader_parameter("lights", lk)
 	mat_window.set_shader_parameter("lights", lk)
 	mat_strip.set_shader_parameter("power", lk)
-	mat_bay.set_shader_parameter("lights", lk)
-	mat_bay.set_shader_parameter("t", t)
+	mat_bayin.set_shader_parameter("lights", lk)
+	mat_field.set_shader_parameter("lights", lk)
 	mat_engine.set_shader_parameter("power", lk if not alive else 1.0)
 	gun.position = Vector3(0, gun_y, gun_z0 - recoil)
 	mat_ring.set_shader_parameter("charge", cannon_charge)
@@ -1360,11 +1484,11 @@ func sync_visuals() -> void:
 				b.barrels[k].position = Vector3(sgn * 0.62 * b.s, 0, 0.4 * b.s - r)
 		else:
 			b.node.transform = Transform3D(basis_toward(b.aim, Vector3.UP), b.pivot())
-	var mm := turret_mm.multimesh
-	for i in turrets.size():
-		var tu = turrets[i]
+	for tu in turrets:
 		var bs: Basis = basis_toward(tu.aim, tu.n) * Basis.from_scale(Vector3.ONE * tu.s)
-		mm.set_instance_transform(i, Transform3D(bs, tu.pos))
+		var pv: Vector3 = tu.pivot()
+		tu.head.transform = Transform3D(bs, pv)
+		tu.gun.transform = Transform3D(bs * Basis(Vector3(0, 0, 1), tu.spin), pv + bs * Vector3(0, -0.12, 1.0))
 	var pulse := 1.0 + 0.08 * sin(G.tick * 0.2)
 	var dead_k := 1.0 if alive else (0.0 if randf() < 0.3 else thrust_vis)
 	for pl in plumes:
@@ -1424,6 +1548,15 @@ func yaw_to(target: Vector3) -> float:
 	return atan2(target.x - position.x, target.z - position.z)
 
 
+## where PYRPHOROS' beam starts and which way it goes (combat.gd lances)
+func beam_from() -> Vector3:
+	return muzzle_world()
+
+
+func beam_dir() -> Vector3:
+	return forward()
+
+
 func muzzle_world() -> Vector3:
 	return lw(muzzle_l)
 
@@ -1441,7 +1574,7 @@ func glow(fx) -> void:
 	if wrecked:
 		return
 	var k := ks
-	var power := 1.0 if alive else lights_k
+	var power := (lights_k if variant == 3 else 1.0) if alive else lights_k
 	var pulse := 1.0 + 0.08 * sin(G.tick * 0.2)
 	var sz: float = builder.stern_z()
 	var eng_k := 1.0 if alive else (0.0 if randf() < 0.4 else thrust_vis)
@@ -1561,7 +1694,7 @@ func reset() -> void:
 	for p in pods:
 		p.queue = 0
 		p.queue_small = 0
-	if variant == 1:
+	if variant == 1 or variant == 3:
 		present = false
 		controlled = false
 	else:

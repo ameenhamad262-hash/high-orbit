@@ -22,6 +22,12 @@ const LASER_FOCUS := 360                    # V on the flagship: every laser on 
 var laser_focus_t := 0
 var lasers_on := 0
 var beams: Array = []                       # laser beams being drawn: [from, to, frames left]
+# the great beams: PYRPHOROS (the Prometheus' spinal laser) and the Titans' lances. Each is a Dictionary:
+# src (anything with beam_from() and beam_dir()), t (frames left), frames, len, r (how close it burns), power, w (width), col
+var lances: Array = []
+const PYRPHOROS_FRAMES := 150
+const PYRPHOROS_POWER := 2.4                    # (only a beam this strong can hurt the Hive Throne's eye)
+const PYRPHOROS_RANGE := 60000.0             # 300 km
 var broadside_targets := 0                  # how many different ships the broadsides are firing on
 var missiles: Array = []
 var slugs: Array = []
@@ -269,11 +275,13 @@ class Bolt:
 	var heavy := false
 	var dmg := 6.0
 	var sp := 40.0
+	var home := -1                              # the station shield it was fired inside (it may leave that one)
 
 	func _init(from: Vector3, target, hv: bool) -> void:
 		p = from
 		tgt = target
 		heavy = hv
+		home = G.stations.inside_any(from)
 		dmg = (8.0 if hv else 4.5) * G.fleet.dmg_mul
 		sp = 34.0 if hv else 40.0
 		var to: Vector3 = target.position + G.rand_dir() * 120.0
@@ -290,6 +298,12 @@ class Bolt:
 			alive = false
 			tgt.shield_struck(p, dmg)
 			return
+		if age % 2 == 0 and (tgt == null or tgt.get("site") != true):     # a station's shield in the way stops it
+			var si: int = G.stations.stops(p, home)
+			if si >= 0:
+				alive = false
+				G.stations.absorb(si, p, dmg)
+				return
 		if not heavy:
 			for sh in G.ships:                     # shot down by the guns of one of our capital ships
 				if sh.alive and sh.present and p.distance_to(sh.position) < 1200.0 * sh.ks and randf() < 0.07:
@@ -315,6 +329,7 @@ class Bolt:
 
 # ================================================================= every frame
 func step() -> void:
+	_step_lances()
 	var war = G.war
 	var fleet = G.fleet
 	var main = G.main
@@ -394,7 +409,7 @@ func step() -> void:
 func _broadsides(war, gt: int, all_on_yours: bool) -> void:
 	var fleet = G.fleet
 	var tg: Array = []
-	for i in range(-1, fleet.escorts.size()):
+	for i in fleet.target_ids():
 		if fleet.target_ok(i):
 			tg.append([i, fleet.target_pos(i), fleet.target_len(i)])
 	var picked := {}
@@ -486,7 +501,7 @@ func _lasers(war, gt: int) -> void:
 				fleet.escort_damage(gt, dmg, dmg * 0.5)
 			fleet.flash_shield(gt, at, 0.25)
 		if randi() % 3 == 0:
-			G.sfx.play_at("pd", at, -4.0, 1.6)
+			G.sfx.play_at("pd", at, -4.0, 1.0)
 
 
 ## the point-defence guns: shoot the nearest plasma bolt; with G held they shoot the target (or straight ahead)
@@ -629,6 +644,15 @@ func fire_cannon(ship) -> void:                  # a main gun has finished charg
 	var m: Vector3 = ship.muzzle_world()
 	if ship == G.war:
 		G.main.action("cannon")
+	if ship.variant == 3:                        # the Prometheus: PYRPHOROS burns everything along its line for 2.5 s
+		lances.append({"src": ship, "t": PYRPHOROS_FRAMES, "frames": PYRPHOROS_FRAMES, "len": PYRPHOROS_RANGE, "r": 900.0,
+			"power": PYRPHOROS_POWER, "w": 1.0, "col": Color8(150, 205, 255)})
+		G.sfx.play_at("cannon", m, 10.0, 0.45)
+		G.sfx.play_at("beam", m, 8.0, 0.7)
+		G.fx.blast(m, 1600, 70, Color8(170, 215, 255))
+		G.main.hit_shake = maxf(G.main.hit_shake, 22.0)
+		G.main.flash = maxf(G.main.flash, 0.35)
+		return
 	if ship.variant == 1:                        # the flagship: a shell that hits like a small moon
 		slugs.append(Slug.new(m, ship.forward(), 1.4, true))
 		G.sfx.play_at("cannon", m, 8.0, 0.62)
@@ -707,8 +731,14 @@ func add_bolt(from: Vector3, target, heavy: bool) -> void:
 # ================================================================= hits (G.fleet.last_hit says which ship was hit)
 func missile_hit(at: Vector3, k: float) -> void:
 	var fleet = G.fleet
+	if fleet.last_hit <= fleet.PART0:
+		fleet.escort_strike(fleet.last_hit, at, 0.0, 5.0 * k)
+		return
 	if fleet.last_hit >= 0:
 		fleet.escort_strike(fleet.last_hit, at, 3.5 * k, 5.0 * k)
+		return
+	if randf() > fleet.carrier_pd:                 # her point defence got it first
+		G.fx.blast(at, 60, 14, Color8(255, 210, 150))
 		return
 	if fleet.enemy_shield > 0.0:
 		fleet.enemy_shield = maxf(0.0, fleet.enemy_shield - 3.5 * k)
@@ -733,6 +763,9 @@ func cannon_hit(at: Vector3, power: float, big: bool) -> void:
 	G.sfx.play_at("boom_l", at, 6.0 if big else 4.0, 0.8 if big else 1.0)
 	G.main.hit_shake = maxf(G.main.hit_shake, 14.0 if big else 10.0)
 	var dmg := 100.0 * power
+	if fleet.last_hit <= fleet.PART0:
+		fleet.escort_strike(fleet.last_hit, at, 0.0, dmg * 0.8)
+		return
 	if fleet.last_hit >= 0:                       # an escort: shield first, the rest goes into its hull
 		var i: int = fleet.last_hit
 		var e = fleet.escorts[i]
@@ -749,7 +782,7 @@ func cannon_hit(at: Vector3, power: float, big: bool) -> void:
 	dmg = 80.0 * power
 	var take := minf(fleet.enemy_shield, dmg)
 	fleet.enemy_shield -= take
-	fleet.enemy_hull = maxf(0.0, fleet.enemy_hull - (dmg - take) * 0.9 / fleet.carrier_armor)
+	fleet.enemy_hull = maxf(fleet.carrier_floor, fleet.enemy_hull - (dmg - take) * 0.9 / fleet.carrier_armor)
 	if fleet.enemy_hull <= 0.0:
 		fleet.kill_pending = true
 	elif fleet.enemy_shield <= 0.0:
@@ -763,6 +796,9 @@ func rail_hit(at: Vector3, power: float, heavy: bool) -> void:
 	if heavy:
 		G.fx.blast(at, 160, 30, Color8(170, 215, 255))
 		G.sfx.play_at("boom_m", at, 0.0, 1.1)
+	if fleet.last_hit <= fleet.PART0:
+		fleet.escort_strike(fleet.last_hit, at, 0.0, 5.0 * power)
+		return
 	if fleet.last_hit >= 0:
 		fleet.escort_strike(fleet.last_hit, at, 6.0 * power, 5.0 * power)
 		return
@@ -788,6 +824,8 @@ func nuke_hit(at: Vector3, power: float) -> void:
 	G.fx.blast(at, 800, 100, Color8(150, 205, 255))
 	G.fx.blast(at, 300, 60, Color8(255, 255, 255))
 	G.sfx.play_at("nuke", at, 6.0)
+	if G.tartarus != null and G.tartarus.active:
+		G.tartarus.blast(at, 2400.0, 70.0 * power)
 	if fleet.enemy_alive and fleet.enemy_t >= 0 and fleet.boom_t < 0 and at.distance_to(fleet.enemy_pos()) < 3600.0:
 		fleet.flash_shield(-1, at, 1.0)
 		fleet.enemy_shield = maxf(0.0, fleet.enemy_shield - 100.0 * power)
@@ -807,6 +845,7 @@ func nuke_hit(at: Vector3, power: float) -> void:
 
 # ================================================================= drawing and resetting
 func draw(fx) -> void:
+	_draw_lances(fx)
 	for bm in beams:
 		var k: float = bm[2] / 5.0
 		fx.ribbon(bm[0], bm[1], 26.0, Color8(150, 120, 255), 150 * k, 2.5)
@@ -826,6 +865,7 @@ func carrier_died() -> void:                     # the carrier's plasma dies wit
 
 func reset() -> void:
 	beams.clear()
+	lances.clear()
 	laser_focus_t = 0
 	missiles.clear()
 	slugs.clear()
@@ -842,3 +882,74 @@ func reset() -> void:
 	broadside_hot = false
 	guns_hot = false
 	nuke_flash_t = -1
+
+
+# ================================================================= the great beams
+## a Titan's lance (or any other short beam from src): it burns along its line for `frames`
+func lance(src, frames: int, length: float, power: float, width: float = 0.3, col: Color = Color8(160, 210, 255)) -> void:
+	lances.append({"src": src, "t": frames, "frames": frames, "len": length, "r": 260.0 * width + 60.0, "power": power,
+		"w": width, "col": col})
+
+
+func _step_lances() -> void:
+	var fleet = G.fleet
+	for li in range(lances.size() - 1, -1, -1):
+		var L: Dictionary = lances[li]
+		L["t"] -= 1
+		var src = L["src"]
+		if L["t"] < 0 or src == null:
+			lances.remove_at(li)
+			continue
+		var a: Vector3 = src.beam_from()
+		var d: Vector3 = src.beam_dir()
+		var b: Vector3 = a + d * float(L["len"])
+		var p: float = L["power"]
+		var r: float = L["r"]
+		var frame: int = int(L["frames"]) - int(L["t"])
+		var ends := b
+		# the alien warships it crosses: shields first, then their hulls
+		for i in fleet.escorts.size():
+			var e = fleet.escorts[i]
+			if not e.alive or e.t < 0 or e.boom_t >= 0:
+				continue
+			var q := Geometry3D.get_closest_point_to_segment(e.pos, a, b)
+			if q.distance_to(e.pos) < r + e.len * 0.35:
+				fleet.escort_strike(i, q, 3.0 * p, 2.2 * p)
+				if frame % 6 == 0:
+					G.fx.blast(q, 300.0 * L["w"] + 200.0, 26, Color8(200, 225, 255))
+				if L["w"] < 0.9 and a.distance_to(q) < a.distance_to(ends):
+					ends = q                             # a Titan's lance stops on the first ship it hits
+		if fleet.enemy_alive and fleet.enemy_t >= 0 and fleet.boom_t < 0:
+			var ep: Vector3 = fleet.enemy_pos()
+			var q := Geometry3D.get_closest_point_to_segment(ep, a, b)
+			if q.distance_to(ep) < r + 2600.0:
+				fleet.hurt_enemy(0.5 * p, 0.2 * p, q)       # (the carrier's armour spreads a beam: it takes far less)
+				if frame % 5 == 0:
+					G.fx.blast(q, 900.0 * L["w"] + 300.0, 30, Color8(200, 225, 255))
+		# Shards caught in it are gone
+		if G.wing != null:
+			for c in G.wing.crafts:
+				if c.side == 1 and c.alive() and Geometry3D.get_closest_point_to_segment(c.p, a, b).distance_to(c.p) < r:
+					G.wing._kill(c)
+		if G.tartarus != null:
+			G.tartarus.lance_hit(a, b, r, p, frame)
+		L["end"] = ends
+
+
+func _draw_lances(fx) -> void:
+	for L in lances:
+		var src = L["src"]
+		var a: Vector3 = src.beam_from()
+		var b: Vector3 = L.get("end", a + src.beam_dir() * float(L["len"]))
+		var k := clampf(float(L["t"]) / 12.0, 0.0, 1.0) * clampf(float(int(L["frames"]) - int(L["t"])) / 6.0, 0.0, 1.0)
+		var w: float = L["w"]
+		var c: Color = L["col"]
+		var fl := 0.88 + 0.12 * sin(G.tick * 1.9) * sin(G.tick * 0.7)
+		fx.ribbon(a, b, 1400.0 * w * fl, c, 70 * k, 2.0)
+		fx.ribbon(a, b, 520.0 * w * fl, c.lightened(0.2), 170 * k, 2.6)
+		fx.ribbon(a, b, 160.0 * w * fl, Color8(240, 248, 255), 255 * k, 4.0)
+		for i in 10:
+			var u := fmod(G.tick * 0.02 + i / 10.0, 1.0)
+			fx.spr(a.lerp(b, u), 600.0 * w * fl, c, 200 * k, 3.0)
+		fx.spr(a, 1200.0 * w, c, 255 * k, 3.0)
+		fx.spr(a, 400.0 * w, Color8(255, 255, 255), 255 * k, 4.0)

@@ -21,6 +21,8 @@ var skipped := ""       # an update set aside because the game did not start wit
 
 func _init() -> void:
 	base = str(ProjectSettings.get_setting("application/config/version", "0"))
+	if bool(ProjectSettings.get_setting("high_orbit/admin", false)):
+		return                                     # an admin build always runs exactly as it was built
 	if not FileAccess.file_exists(INFO):
 		return
 	var info = JSON.parse_string(FileAccess.get_file_as_string(INFO))

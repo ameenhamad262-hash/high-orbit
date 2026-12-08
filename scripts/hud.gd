@@ -140,6 +140,24 @@ func _draw() -> void:
 		_mission_block(22, top + 100)
 		_tutorial_box(bot)
 		_banner()
+		_prom_bar(sz.x * 0.5, top + 34)
+
+
+## PROMETHEUS UNBOUND: how far she is built, across the top of the display
+func _prom_bar(cx: float, y: float) -> void:
+	var m = G.mission
+	if m.prom_bar < 0.0:
+		return
+	var w := 360.0
+	var k: float = clampf((m.prom_bar - m.bar_from) / (100.0 - m.bar_from), 0.0, 1.0)
+	htext(m.bar_label, Vector2(cx, y), AMBER, 230, 12, HORIZONTAL_ALIGNMENT_CENTER)
+	var cells := 30
+	for i in cells:
+		var full := (i + 0.5) / cells <= k
+		draw_rect(Rect2(cx - w * 0.5 + i * w / cells, y + 6, w / cells - 2, 8), _c(AMBER if full else GREY, 230 if full else 50))
+	htext("%d%%" % floori(m.prom_bar), Vector2(cx + w * 0.5 + 10, y + 15), AMBER, 230, 12)
+	if m.line_broken:
+		htext(m.bar_stopped, Vector2(cx, y + 30), RED, 230 if G.tick % 40 < 26 else 120, 11, HORIZONTAL_ALIGNMENT_CENTER)
 
 
 func _flash_amount() -> float:
@@ -255,13 +273,13 @@ func _target() -> void:
 	var war = G.war
 	var cur: int = f.current_target()
 	var sz := vs
-	for i in range(-1, f.escorts.size()):
+	for i in f.target_ids():
 		if i == cur or not f.target_ok(i):
 			continue
 		var s := to_screen(f.target_pos(i))
 		if s.z <= 1.0 or s.x < 30 or s.x > sz.x - 30 or s.y < 30 + letter or s.y > sz.y - 30 - letter:
 			continue
-		var r := 9.0 if i == -1 else (7.0 if f.escorts[i].kind == 1 else 5.0)
+		var r := 9.0 if i == -1 else (8.0 if i <= f.PART0 else (7.0 if f.escorts[i].kind == 1 else 5.0))
 		var pts := [Vector2(s.x - r, s.y), Vector2(s.x, s.y - r), Vector2(s.x + r, s.y), Vector2(s.x, s.y + r)]
 		for k in 4:
 			hline(pts[k], pts[(k + 1) % 4], RED, 150)
@@ -272,8 +290,15 @@ func _target() -> void:
 	var s := to_screen(ep)
 	var dkm: float = war.position.distance_to(ep) * 0.005
 	var in_range: bool = war.position.distance_to(ep) - f.target_len(cur) * 0.4 < G.combat.GUN_RANGE
-	var sh: float = f.enemy_shield / 100.0 if cur == -1 else f.escorts[cur].shield / f.escorts[cur].max_shield
-	var hu: float = f.enemy_hull / 100.0 if cur == -1 else f.escorts[cur].hull / f.escorts[cur].max_hull
+	var sh: float
+	var hu: float
+	if cur <= f.PART0:                             # a part of TARTARUS: its shield is whatever still guards it
+		var tp = G.tartarus.parts[f.PART0 - cur]
+		sh = 0.0 if G.tartarus.vulnerable(tp) else 1.0
+		hu = tp.hp / tp.max_hp
+	else:
+		sh = f.enemy_shield / 100.0 if cur == -1 else f.escorts[cur].shield / f.escorts[cur].max_shield
+		hu = f.enemy_hull / 100.0 if cur == -1 else f.escorts[cur].hull / f.escorts[cur].max_hull
 	var on := s.z > 1.0 and s.x > 40 and s.x < sz.x - 40 and s.y > 40 + letter and s.y < sz.y - 40 - letter
 	if on:
 		tgt_on = true
@@ -338,10 +363,10 @@ func _radar(c: Vector2, r: float) -> void:
 		draw_line(c, c + Vector2(cos(aa), sin(aa)) * r, _c(CYAN, 120 * (1.0 - i / 12.0)), 1.5, true)
 	var f = G.fleet
 	var cur: int = f.current_target()
-	for i in range(-1, f.escorts.size()):
+	for i in f.target_ids():
 		if not f.target_ok(i):
 			continue
-		var s := 4.0 if i == -1 else (3.0 if f.escorts[i].kind == 1 else 2.0)
+		var s := 4.0 if i == -1 else (3.5 if i <= f.PART0 else (3.0 if f.escorts[i].kind == 1 else 2.0))
 		_blip(f.target_pos(i), c, r, rng, RED, s, i == cur)
 	for m in G.combat.missiles:
 		if m.alive:
@@ -391,6 +416,17 @@ func _speed_block(x: float, yb: float) -> void:
 	var sp: float = G.theatre.spool()
 	if sp >= 0.0:
 		htext("JUMP DRIVE  %d%%  >  %s" % [roundi(sp * 100.0), G.theatre.ZONES[G.theatre.jump_i]["name"]], Vector2(x, y - 48), AMBER, 255, 13)
+	else:                                         # a station close by: its shields, and what it is doing for us
+		var st = G.stations
+		var nsi: int = st.site_at(war.position)
+		if nsi >= 0:
+			var stn = st.sites[nsi]
+			var tag := ""
+			if st.in_yard and stn.yard:
+				tag = "  -  REPAIRING AND REARMING"
+			elif stn.mended:
+				tag = "  -  REPAIRS UNDER WAY"
+			htext("%s   %s%s" % [stn.name, st.status(nsi), tag], Vector2(x, y - 48), GREEN if stn.alive else RED, 220, 11)
 	htext("HEADING   %03d DEG" % (roundi(hdg) % 360), Vector2(x, y + 64), GREY, 200, 11)
 
 
@@ -401,7 +437,19 @@ func _weapon_block(xr: float, yb: float) -> void:
 	var y := yb - 144
 	var R := HORIZONTAL_ALIGNMENT_RIGHT
 	var wg = G.wing
-	htext("FIGHTERS  %d OUT  /  %d ABOARD   (L LAUNCH,  SHIFT + L RECALL)" % [wg.count(0, true), wg.count(0, false) - wg.count(0, true)], Vector2(xr, y - 8), GREY, 200, 11, R)
+	var aboard: int = wg.count(0, false) - wg.count(0, true)
+	if war == G.prom:                             # the Prometheus: her reserve of small craft, and her Titans
+		aboard += wg.prom_reserve
+		var out := 0
+		var lost := 0
+		for t in G.titans.titans:
+			if not t.alive:
+				lost += 1
+			elif t.state != "clamped":
+				out += 1
+		htext("TITANS  %d OUT  /  %d CLAMPED%s   (Z DROP,  SHIFT + Z RECALL)" % [out, 12 - out - lost, ("  /  %d LOST" % lost) if lost > 0 else ""],
+			Vector2(xr, y - 24), AMBER, 220, 11, R)
+	htext("FIGHTERS  %d OUT  /  %d ABOARD   (L LAUNCH,  SHIFT + L RECALL)" % [wg.count(0, true), aboard], Vector2(xr, y - 8), GREY, 200, 11, R)
 	htext("MISSILES", Vector2(xr, y + 9), GREY, 190, 11, R)
 	var ammo := int(c.missile_ammo)
 	htext("%d / 168" % ammo, Vector2(xr, y + 28), CYAN if ammo > 20 else RED, 255, 17, R)
@@ -409,7 +457,8 @@ func _weapon_block(xr: float, yb: float) -> void:
 	for i in cells:
 		var full := (i + 1) * 8 <= ammo + 7
 		draw_rect(Rect2(xr - cells * 10 + i * 10, y + 36, 8, 7), _c(CYAN if full else GREY, 220 if full else 50))
-	var gun := "MAIN GUN  READY  (SPACE)" if war.cannon_state == 0 else ("MAIN GUN  CHARGING %d%%" % roundi(war.cannon_charge * 100) if war.cannon_state == 1 else "MAIN GUN  COOLING")
+	var gname := "PYRPHOROS" if war == G.prom else "MAIN GUN"
+	var gun := (gname + "  READY  (SPACE)") if war.cannon_state == 0 else ((gname + "  CHARGING %d%%") % roundi(war.cannon_charge * 100) if war.cannon_state == 1 else gname + "  COOLING  %d S" % ceili(maxf(0.0, war.cool_frames - war.cannon_t) / 60.0))
 	htext(gun, Vector2(xr, y + 62), GREEN if war.cannon_state == 0 else AMBER, 230, 11, R)
 	var pd := ("POINT DEFENCE  FIRING" if c.gun_in_range else "POINT DEFENCE  FIRING (OUT OF RANGE)") if c.guns_hot else "POINT DEFENCE  ARMED  (G)"
 	htext(pd, Vector2(xr, y + 76), AMBER if c.guns_hot else GREY, 220, 11, R)

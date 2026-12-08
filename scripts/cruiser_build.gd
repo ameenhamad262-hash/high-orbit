@@ -56,8 +56,9 @@ func _init(warship) -> void:
 	bore_len = 160.0
 	mac_x = 42.0
 	mac_r = 8.0
-	prow_tip = 560.0
-	prow_top = Vector2(3.0, -39.0)
+	prow_tip = 538.0
+	prow_top = Vector2(20.0, -44.0)
+	cut_bottom = -28.0
 	chin_top_x = 24.0
 	chin_len = 40.0
 	coil_z = Vector2(-300, 380)

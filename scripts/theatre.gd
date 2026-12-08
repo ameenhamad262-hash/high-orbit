@@ -1,31 +1,45 @@
 extends Node3D
-## theatre.gd - the map: five places spread over a thousand kilometres of orbit, the set pieces that mark them, and
+## theatre.gd - the map: ten places spread over a thousand kilometres of orbit, the set pieces that mark them, and
 ## the jump drive that takes the fleet from one to another.
 ##
-##   ANCHORAGE ...... the fleet's shipyard: the hub, its wheel, two dry docks, a new cruiser on the slip  (70 km)
+##   OTHRYS ......... the fleet's shipyard, 100 km end to end (yard_build.gd): a production line ending in the Forge
+##                    with ESV PROMETHEUS in it, a double shield and six gun platforms                      (170 km)
 ##   TALON RELAY .... the long-range comms array: a 2.5 km mast, three dishes, solar wings                (440 km)
 ##   THE GRAVEYARD .. the first battle's wrecks: broken cruisers, dead alien ships, a cloud of debris     (425 km)
 ##   IRONFALL ....... captured asteroids, mined for armour plate                                         (490 km)
 ##   THE BREACH ..... where the alien fleets drop out of their jumps                                     (900 km)
+##   five more relays (SENTINEL, HALO, VIGIL, LANTERN, ECHO): sensor cover and jump beacons (stations.gd)
 ##
 ## TAB opens the map (map_view.gd). The jump drive (J on the map) spools up for four seconds and moves the ship we
 ## command - with her escorts, the other cruiser if she is close, and every fighter of ours in the air - to the chosen
-## place. It will not engage with alien warships within 150 km. Fighters cannot jump: they have the cruise drive.
+## place. It will not engage with alien warships within 150 km, and it needs a live beacon (a relay, or the yard)
+## within 400 km of where it is going. Fighters cannot jump: they have the cruise drive.
 
 const MeshKit = preload("res://scripts/mesh_kit.gd")
 const HB = preload("res://scripts/hangar_build.gd")
+const YardBuild = preload("res://scripts/yard_build.gd")
 
 const ZONES := [
-	{"name": "ANCHORAGE", "full": "ANCHORAGE SHIPYARD", "pos": Vector3(-12000, 2200, -6000), "arrive": Vector3(5200, -1200, 4200),
-		"r": 3000.0, "blurb": "The fleet's shipyard: the hub, its wheel and two dry docks. A new Meridian class cruiser is on the slip."},
+	{"name": "OTHRYS", "full": "OTHRYS SHIPYARD", "pos": Vector3(-30000, 2500, -16000), "arrive": Vector3(2420, 300, 4010),
+		"r": 11000.0, "blurb": "The fleet's shipyard, 100 km end to end: ore dock, foundry, block shops, six slipways, the Crown, the fighter works and the Forge, where ESV PROMETHEUS is being built. Two shield layers fed by four pillars, six Aegis platforms. Inside the shield our ships are repaired and rearmed."},
 	{"name": "TALON RELAY", "full": "TALON RELAY", "pos": Vector3(72000, 3000, -52000), "arrive": Vector3(-5500, -900, 4800),
-		"r": 2000.0, "blurb": "The long-range comms array: the fleet's only voice to the rest of humanity."},
+		"r": 2000.0, "blurb": "The long-range comms array: the fleet's only voice to the rest of humanity. Relay and jump beacon."},
 	{"name": "THE GRAVEYARD", "full": "THE GRAVEYARD", "pos": Vector3(-64000, -2500, 56000), "arrive": Vector3(8000, 1200, -7000),
 		"r": 9000.0, "blurb": "The wrecks of the first battle, still drifting. Good cover, poor sensor returns."},
 	{"name": "IRONFALL", "full": "IRONFALL ASTEROIDS", "pos": Vector3(18000, 1000, 96000), "arrive": Vector3(-5000, 600, -16000),
 		"r": 12000.0, "blurb": "Captured asteroids, mined for armour plate. Some of the rocks are the size of cities."},
 	{"name": "THE BREACH", "full": "THE BREACH", "pos": Vector3(168000, 0, -68000), "arrive": Vector3(-30000, 0, 11000),
 		"r": 14000.0, "blurb": "Where the alien fleets drop out of their jumps, 900 km out. The drive stops 150 km short."},
+	{"name": "SENTINEL", "full": "SENTINEL RELAY", "pos": Vector3(-20000, 3200, 30000), "arrive": Vector3(4800, -700, -4400),
+		"r": 1500.0, "blurb": "A relay and jump beacon over the inner orbit, between the shipyard and the Graveyard."},
+	{"name": "HALO", "full": "HALO RELAY", "pos": Vector3(40000, 2800, 50000), "arrive": Vector3(-4600, -600, -4800),
+		"r": 1500.0, "blurb": "A relay and jump beacon above the Ironfall asteroids."},
+	{"name": "VIGIL", "full": "VIGIL RELAY", "pos": Vector3(-70000, 2000, -40000), "arrive": Vector3(5200, -500, 3800),
+		"r": 1500.0, "blurb": "The far western relay: sensor cover and a jump beacon for the outer orbit."},
+	{"name": "LANTERN", "full": "LANTERN RELAY", "pos": Vector3(120000, 2500, -20000), "arrive": Vector3(-5600, -600, -3400),
+		"r": 1500.0, "blurb": "The front-line relay, 340 km from the Breach: it sees the alien fleets first."},
+	{"name": "ECHO", "full": "ECHO RELAY", "pos": Vector3(-30000, 3500, -60000), "arrive": Vector3(4400, -800, 4600),
+		"r": 1500.0, "blurb": "The relay that guards the shipyard's back door."},
 ]
 const JUMP_SPOOL := 240                         # four seconds
 const JUMP_CLEAR := 30000.0                     # no jump with alien warships within 150 km
@@ -42,6 +56,7 @@ var last_jump := -100000                        # G.tick of the last jump
 var hull_mat: ShaderMaterial
 var rock_mat: StandardMaterial3D
 var metal_mat: StandardMaterial3D
+var yard: YardBuild                             # OTHRYS: its model, tugs and gun platforms
 
 
 # ================================================================= building (once)
@@ -76,10 +91,13 @@ func build() -> void:
 		r.position = ZONES[i]["pos"]
 		add_child(r)
 		roots.append(r)
-	_anchorage(roots[0])
+	yard = YardBuild.new(self, roots[0])
+	yard.build()
 	_relay(roots[1])
 	_graveyard(roots[2])
 	_ironfall(roots[3])
+	for i in range(5, ZONES.size()):
+		_relay_node(roots[i], i)
 
 
 func _mi(parent: Node3D, mesh: Mesh, pos: Vector3, rot: Vector3, sc: float = 1.0, mat: Material = null, far: float = 260000.0) -> MeshInstance3D:
@@ -97,81 +115,6 @@ func _mi(parent: Node3D, mesh: Mesh, pos: Vector3, rot: Vector3, sc: float = 1.0
 
 func _lamp(root: Node3D, sketch: Vector3, c: Color, size: float, rate: float = 0.0) -> void:
 	lamps.append([root.position + Vector3(sketch.x, -sketch.y, sketch.z), c, size, rate, randf() * TAU])
-
-
-# ---------------------------------------------------------------- ANCHORAGE: the shipyard
-func _anchorage(root: Node3D) -> void:
-	var kit := MeshKit.new()
-	kit.use("hull")
-	kit.paint(170, 174, 182)
-	kit.push()                                    # the hub: a long drum with three collars
-	kit.translate(0, 0, -320)
-	kit.cyl(110, 110, 640, 28)
-	kit.pop()
-	for z in [-260.0, 0.0, 260.0]:
-		kit.push()
-		kit.translate(0, 0, z - 18)
-		kit.cyl(150, 150, 36, 28)
-		kit.pop()
-	kit.push()                                    # docking spire and dish on the bow end
-	kit.translate(0, 0, 320)
-	kit.cyl(40, 18, 180, 12)
-	kit.pop()
-	kit.paint(140, 146, 156)
-	var wr := 380.0                               # the habitat wheel round the middle collar: 24 segments, four spokes
-	for i in 24:
-		var a0 := TAU * i / 24.0
-		var a1 := TAU * (i + 1) / 24.0
-		HB.bar(kit, Vector3(cos(a0) * wr, sin(a0) * wr, 0), Vector3(cos(a1) * wr, sin(a1) * wr, 0), 46.0, 34.0)
-	for i in 4:
-		var a := TAU * i / 4.0 + 0.4
-		HB.bar(kit, Vector3(cos(a) * 150, sin(a) * 150, 0), Vector3(cos(a) * wr, sin(a) * wr, 0), 14.0)
-	kit.paint(120, 124, 132)
-	for sx in [-1.0, 1.0]:                        # two dry docks: open frames 1300 long either side of the hub
-		var x: float = sx * 640.0
-		for dy in [-160.0, 160.0]:
-			for dx in [-170.0, 170.0]:
-				HB.bar(kit, Vector3(x + dx, dy, -660), Vector3(x + dx, dy, 660), 16.0)
-		for k in 11:
-			var z := -650.0 + k * 130.0
-			HB.bar(kit, Vector3(x - 170, -160, z), Vector3(x + 170, -160, z), 10.0)
-			HB.bar(kit, Vector3(x - 170, 160, z), Vector3(x + 170, 160, z), 10.0)
-			HB.bar(kit, Vector3(x - 170, -160, z), Vector3(x - 170, 160, z), 10.0)
-			HB.bar(kit, Vector3(x + 170, -160, z), Vector3(x + 170, 160, z), 10.0)
-			if k < 10:                            # diagonal bracing on the sides
-				HB.bar(kit, Vector3(x - 170, -160, z), Vector3(x - 170, 160, z + 130), 6.0)
-				HB.bar(kit, Vector3(x + 170, 160, z), Vector3(x + 170, -160, z + 130), 6.0)
-		for z in [-300.0, 200.0]:                 # gantry cranes riding on the top rails
-			HB.bar(kit, Vector3(x - 180, -176, z), Vector3(x + 180, -176, z), 22.0, 18.0)
-			HB.blk(kit, x + sx * -40.0, -150, z, 30, 40, 30)
-			HB.bar(kit, Vector3(x + sx * -40.0, -130, z), Vector3(x + sx * -40.0, -40, z), 4.0)
-		for z in [-380.0, 380.0]:                 # trusses back to the hub
-			HB.bar(kit, Vector3(sx * 110.0, -40, z * 0.5), Vector3(x - sx * 170.0, -60, z), 20.0)
-			HB.bar(kit, Vector3(sx * 110.0, 40, z * 0.5), Vector3(x - sx * 170.0, 60, z), 20.0)
-	kit.paint(40, 52, 86)                         # solar arrays above
-	for sx in [-1.0, 1.0]:
-		HB.bar(kit, Vector3(0, -110, 0), Vector3(sx * 90.0, -420, 0), 12.0)
-		for k in 3:
-			HB.blk(kit, sx * (90.0 + 80.0 + k * 150.0), -420, 0, 140, 4, 300, 3.0)
-	kit.use("strip")                              # light strips along the docks' rails
-	for sx in [-1.0, 1.0]:
-		HB.bar(kit, Vector3(sx * 640.0 - 170, -168, -640), Vector3(sx * 640.0 - 170, -168, 640), 3.0)
-		HB.bar(kit, Vector3(sx * 640.0 + 170, -168, -640), Vector3(sx * 640.0 + 170, -168, 640), 3.0)
-	var mesh := kit.commit({"hull": hull_mat, "strip": G.meridian.mat_strip})
-	var station := _mi(root, mesh, Vector3.ZERO, Vector3(0, 0.6, 0))
-	station.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
-	# a new Meridian class cruiser on the slip in the left dock (her hull only: no guns fitted yet)
-	var ship := _mi(station, G.meridian.hull_mi.mesh, Vector3(-640, 0, 0), Vector3.ZERO, 1.0, hull_mat)
-	ship.visibility_range_end = 0.0
-	var b := Basis(Vector3.UP, 0.6)
-	for sx in [-1.0, 1.0]:
-		for z in [-650.0, 650.0]:
-			for dy in [-160.0, 160.0]:
-				_lamp(root, b * Vector3(sx * 640.0 + 170.0 * sx, dy, z), Color(1.0, 0.7, 0.3), 26.0, 1.4)
-	for i in 8:
-		var a := TAU * i / 8.0
-		_lamp(root, b * Vector3(cos(a) * wr, sin(a) * wr, 0), Color(0.6, 0.9, 1.0), 20.0)
-	_lamp(root, b * Vector3(0, 0, 505), Color(1, 0.25, 0.2), 34.0, 0.9)
 
 
 # ---------------------------------------------------------------- TALON RELAY: the comms array
@@ -227,6 +170,70 @@ func _relay(root: Node3D) -> void:
 		_lamp(root, b * Vector3(sx * 420.0, 0, 0), Color(0.3, 1.0, 0.4) if sx > 0 else Color(1, 0.25, 0.2), 26.0, 1.0)
 	for d in dishes:
 		_lamp(root, b * Vector3(0, d[0], 0), Color(1, 0.85, 0.6), 16.0)
+
+
+# ---------------------------------------------------------------- the other relays: smaller masts, a beacon ring
+func _relay_node(root: Node3D, i: int) -> void:
+	var kit := MeshKit.new()
+	kit.use("hull")
+	kit.paint(176, 178, 184)
+	kit.push()                                    # the base module
+	kit.translate(0, 0, -60)
+	kit.cyl(38, 38, 120, 16)
+	kit.pop()
+	HB.blk(kit, 0, 30, 0, 70, 30, 90)
+	var top := -320.0
+	kit.paint(150, 154, 162)
+	for k in 3:                                   # a three-rail mast, braced
+		var a := TAU * k / 3.0
+		HB.bar(kit, Vector3(cos(a) * 14.0, -30, sin(a) * 14.0), Vector3(cos(a) * 9.0, top, sin(a) * 9.0), 5.0)
+	var y := -30.0
+	while y > top + 10.0:
+		for k in 3:
+			var a0 := TAU * k / 3.0
+			var a1 := TAU * (k + 1) / 3.0
+			var r := lerpf(14.0, 9.0, (y + 30.0) / (top + 30.0))
+			HB.bar(kit, Vector3(cos(a0) * r, y, sin(a0) * r), Vector3(cos(a1) * r, y - 30.0, sin(a1) * r), 2.5)
+		y -= 30.0
+	var turn := float(i) * 1.7
+	for d in [[-250.0, turn, 64.0], [-130.0, turn + 2.4, 34.0]]:      # a big dish and a small one
+		kit.push()
+		kit.translate(0, d[0], 0)
+		kit.rotate_y(d[1])
+		HB.bar(kit, Vector3(0, 0, 0), Vector3(0, 0, 50), 7.0)
+		kit.translate(0, 0, 58)
+		kit.rotate_x(-0.4)
+		var prof := PackedVector2Array()
+		for k in 7:
+			var r: float = d[2] * k / 6.0
+			prof.append(Vector2(r, r * r / (4.0 * d[2] * 0.55)))
+		kit.lathe(prof, 24, true)
+		kit.lathe(prof, 24, false)
+		HB.pipe(kit, Vector3(0, 0, 0), Vector3(0, 0, d[2] * 0.55), 2.0, 6)
+		kit.pop()
+	kit.paint(70, 96, 150)                        # the jump beacon: a ring round the mast
+	var br := 120.0
+	for k in 24:
+		var a0 := TAU * k / 24.0
+		var a1 := TAU * (k + 1) / 24.0
+		HB.bar(kit, Vector3(cos(a0) * br, -180, sin(a0) * br), Vector3(cos(a1) * br, -180, sin(a1) * br), 12.0, 8.0)
+	for k in 3:
+		var a := TAU * k / 3.0 + 0.5
+		HB.bar(kit, Vector3(cos(a) * 12.0, -180, sin(a) * 12.0), Vector3(cos(a) * br, -180, sin(a) * br), 4.0)
+	kit.paint(36, 48, 90)                         # a ring of solar panels round the base
+	for k in 6:
+		var a := TAU * k / 6.0
+		HB.bar(kit, Vector3(cos(a) * 30.0, 10, sin(a) * 30.0), Vector3(cos(a) * 110.0, 10, sin(a) * 110.0), 5.0)
+		kit.push()
+		kit.translate(cos(a) * 170.0, 10, sin(a) * 170.0)
+		kit.rotate_y(-a + PI / 2)
+		kit.box(70, 2, 110, 3.0)
+		kit.pop()
+	_mi(root, kit.commit({"hull": hull_mat}), Vector3.ZERO, Vector3.ZERO)
+	_lamp(root, Vector3(0, top - 6.0, 0), Color(1, 0.2, 0.15), 30.0, 1.0)
+	for k in 8:                                   # the beacon's lights chase round the ring
+		var a := TAU * k / 8.0
+		lamps.append([root.position + Vector3(cos(a) * br, 180, sin(a) * br), Color(0.45, 0.75, 1.0), 20.0, 0.5, -a])
 
 
 # ---------------------------------------------------------------- THE GRAVEYARD: wrecks of the first battle
@@ -402,6 +409,11 @@ func arrival(i: int) -> Vector3:
 	return ZONES[i]["pos"] + ZONES[i]["arrive"]
 
 
+## a point in the shipyard's own space (yard_build.gd: x along the yard, y up) in the world
+func yard_point(local: Vector3) -> Vector3:
+	return ZONES[0]["pos"] + Basis(Vector3.UP, YardBuild.YAW) * local
+
+
 ## the place p is at (-1: open orbit)
 func zone_at(p: Vector3) -> int:
 	for i in ZONES.size():
@@ -412,6 +424,8 @@ func zone_at(p: Vector3) -> int:
 
 func area_name(p: Vector3) -> String:
 	var z := zone_at(p)
+	if G.space.alien_world:
+		return "TARTARUS"
 	return ZONES[z]["full"] if z >= 0 else "OPEN ORBIT"
 
 
@@ -419,7 +433,7 @@ func area_name(p: Vector3) -> String:
 func hostile_dist(p: Vector3) -> float:
 	var f = G.fleet
 	var best := 1e12
-	for i in range(-1, f.escorts.size()):
+	for i in f.target_ids():
 		if f.target_ok(i):
 			best = minf(best, p.distance_to(f.target_pos(i)))
 	return best
@@ -453,6 +467,9 @@ func start_jump(i: int) -> bool:
 	if G.war.position.distance_to(arrival(i)) < 20000.0:
 		G.main.say("We are already at " + ZONES[i]["full"])
 		return false
+	if not G.stations.beacon(i):
+		G.main.say("Jump drive: no live beacon near " + ZONES[i]["full"] + " - the drive cannot find a safe exit")
+		return false
 	jump_i = i
 	jump_t = 0
 	G.sfx.play_at("charge", G.war.position, -4.0, 0.55)
@@ -462,6 +479,7 @@ func start_jump(i: int) -> bool:
 
 
 func step() -> void:
+	yard.step(G.tick / 60.0)
 	for fl in flashes:
 		fl[1] += 1
 	flashes = flashes.filter(func(fl): return fl[1] <= 80)
@@ -506,6 +524,7 @@ func _jump() -> void:
 			a.position = to + pivot * (a.position - from)
 			a.yaw += turn
 			a.vel = Vector3.ZERO
+			a.repair_at = Vector3.INF
 			a.node.position = a.position
 			a.node.reset_physics_interpolation()
 	for c in G.wing.crafts:
@@ -545,6 +564,11 @@ func glow(fx) -> void:
 			a = 1.0 if sin(now * TAU * l[3] + l[4]) > 0.6 else 0.12
 		var s: float = l[2] * maxf(1.0, dd / 9000.0)          # far off they stay a point of light
 		fx.spr(l[0], s, l[1], 230.0 * a, 2.5)
+	for k in yard.mover_pos.size():               # the tugs' and test fighters' lights
+		var mp: Vector3 = yard.mover_pos[k]
+		if cam.distance_to(mp) < 60000.0:
+			var on := sin(now * 5.0 + k) > 0.3
+			fx.spr(mp, 10.0 * maxf(1.0, cam.distance_to(mp) / 9000.0), Color(1.0, 0.8, 0.4) if k < 10 else Color(0.5, 1.0, 0.6), 220.0 if on else 60.0, 2.5)
 	for fr in fires:
 		var dd: float = cam.distance_to(fr[0])
 		if dd > 60000.0:

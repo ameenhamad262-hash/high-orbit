@@ -36,7 +36,7 @@ func _ready() -> void:
 
 ## ask GitHub (once per run, if the player allows it)
 func check() -> void:
-	if state != "idle" or not G.profile.check_updates:
+	if state != "idle" or not G.profile.check_updates or G.admin:
 		return
 	state = "checking"
 	var e := _http.request(api, ["Accept: application/vnd.github+json", "User-Agent: HighOrbit/" + G.patch.version()])

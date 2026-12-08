@@ -12,6 +12,7 @@ uniform vec3 sun_world = vec3(-0.5, 0.33, 0.66);     // towards the sun
 uniform vec3 haze : source_color = vec3(0.36, 0.6, 1.0);
 uniform float cloud_turn = 0.0;                      // how far the clouds have turned relative to the ground (radians)
 uniform float cloud_seed = 4.0;
+uniform float alien = 0.0;                          // 1: TARTARUS - hive-green continents with glowing veins, violet seas, green hive cities
 
 varying vec3 sp;
 
@@ -122,6 +123,10 @@ void fragment() {
 	// the sea: deep blue, lighter over the shelves near the coast
 	float shelf = smoothstep(sea - 0.05, sea, h);
 	vec3 ocean = mix(vec3(0.004, 0.025, 0.075), vec3(0.02, 0.13, 0.22), shelf * shelf);
+	if (alien > 0.0) {                              // Tartarus: violet seas, hive growth over the land
+		ocean = mix(ocean, mix(vec3(0.03, 0.006, 0.05), vec3(0.11, 0.03, 0.16), shelf * shelf), alien);
+		lc = mix(lc, mix(vec3(0.05, 0.16, 0.07), vec3(0.2, 0.36, 0.14), rid), alien);
+	}
 	vec3 c = mix(ocean, lc * 0.55, land);
 	c = mix(c, vec3(0.9, 0.93, 0.97), max(snow * 0.85, ice));
 	float rough = mix(0.16, 0.9, max(land, ice));
@@ -162,7 +167,11 @@ void fragment() {
 	float d2 = mix(smoothstep(0.6, 0.8, n3(q * f2 + 23.0)), 0.3, clamp(px * f2 * 1.5 - 0.5, 0.0, 1.0));
 	float city = land * (1.0 - ice) * (1.0 - mount) * region * c0 * (0.35 + 0.65 * d1) * (0.5 + 0.5 * d2);
 	float night = smoothstep(0.05, -0.15, day);
-	vec3 emis = vec3(1.0, 0.58, 0.2) * city * night * 5.0 * (1.0 - shade * 0.8);
+	vec3 emis = mix(vec3(1.0, 0.58, 0.2), vec3(0.4, 1.0, 0.7), alien) * city * night * 5.0 * (1.0 - shade * 0.8);
+	if (alien > 0.0) {                              // the veins of the hive glow, day and night
+		float vein = smoothstep(0.9, 0.97, rid) * land;
+		emis += vec3(0.3, 1.0, 0.6) * vein * alien * (0.6 + 1.4 * night);
+	}
 	// the night side gets no sky light either
 	float sunlit = smoothstep(-0.18, 0.08, day);
 	c *= mix(0.05, 1.0, sunlit);

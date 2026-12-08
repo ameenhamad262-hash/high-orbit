@@ -82,7 +82,9 @@ static func build(kit: MeshKit) -> void:
 	_catapult(kit)
 	_floor_paint(kit)
 	_racks(kit)
+	_service(kit)
 	_props(kit)
+	_details(kit)
 	_crew_all(kit)
 	_lamps(kit)
 
@@ -484,6 +486,72 @@ static func _racks(kit: MeshKit) -> void:
 
 
 # ---------------------------------------------------------------- tool carts, an ordnance lift with a cart of missiles
+## what keeps the fighters flying: a service boom over each one with fuel and power hoses hanging to it, a
+## maintenance stand beside each Kestrel and an ordnance cart loaded with missiles beside each Anvil, tool chests,
+## and bundles of pipes running the length of both walls
+static func _service(kit: MeshKit) -> void:
+	for spot in SPOTS:
+		var x: float = spot[0]
+		var z: float = spot[1]
+		var s := signf(x)
+		var along: bool = spot[2] == 1
+		var hx: float = x - s * 2.0                    # where the hoses come down to
+		kit.paint(STRUCT.r8, STRUCT.g8, STRUCT.b8)
+		bar(kit, Vector3(s * (W - 0.3), -10.6, z + 2.2), Vector3(hx, -10.6, z + 2.2), 0.32)        # the boom
+		blk(kit, hx, -10.15, z + 2.2, 0.8, 0.6, 0.8)                                              # its reel
+		kit.paint(28, 28, 32)
+		pipe(kit, Vector3(hx - 0.18, -9.9, z + 2.2), Vector3(hx - 0.3, -2.4, z + 1.4), 0.08, 6)    # fuel
+		pipe(kit, Vector3(hx + 0.18, -9.9, z + 2.2), Vector3(hx + 0.2, -1.9, z + 0.6), 0.06, 6)    # power
+		kit.paint(YELLOW.r8, YELLOW.g8, YELLOW.b8)
+		blk(kit, hx - 0.3, -2.4, z + 1.4, 0.22, 0.22, 0.22)
+		kit.paint(200, 60, 40)
+		blk(kit, hx + 0.2, -1.9, z + 0.6, 0.18, 0.18, 0.18)
+		if along:                                          # an ordnance cart with three missiles, by the Anvil
+			var cx: float = x - s * 3.4
+			var cz: float = z + 4.0
+			kit.paint(70, 74, 80)
+			blk(kit, cx, -0.55, cz, 1.5, 0.3, 2.6)
+			kit.paint(30, 30, 34)
+			for e: float in [-1.0, 1.0]:
+				for f: float in [-1.0, 1.0]:
+					kit.push()
+					kit.translate(cx + e * 0.8, -0.22, cz + f * 1.0)
+					kit.rotate_y(PI / 2)
+					kit.cyl(0.22, 0.22, 0.14, 10, T)
+					kit.pop()
+			for m in 3:
+				kit.paint(222, 224, 228)
+				kit.push()
+				kit.translate(cx - 0.45 + m * 0.45, -0.92, cz - 1.15)
+				kit.cyl(0.17, 0.17, 2.0, 10, T)
+				kit.pop()
+				kit.paint(200, 50, 36)
+				kit.push()
+				kit.translate(cx - 0.45 + m * 0.45, -0.92, cz + 0.85)
+				kit.cyl(0.17, 0.02, 0.4, 10, T)
+				kit.pop()
+		else:                                              # a maintenance stand: three steps up to a railed platform
+			var mx: float = x - s * 3.0
+			var mz: float = z - 2.2
+			kit.paint(150, 154, 162)
+			for st in 3:
+				blk(kit, mx, -0.3 - st * 0.45, mz + st * 0.45, 1.2, 0.12, 0.45)
+			blk(kit, mx, -1.65, mz + 1.6, 1.2, 0.12, 1.2)
+			kit.paint(YELLOW.r8, YELLOW.g8, YELLOW.b8)
+			for e: float in [-1.0, 1.0]:
+				bar(kit, Vector3(mx + e * 0.58, -0.3, mz), Vector3(mx + e * 0.58, -2.6, mz + 2.2), 0.05)
+				bar(kit, Vector3(mx + e * 0.58, -2.6, mz + 1.1), Vector3(mx + e * 0.58, -2.6, mz + 2.2), 0.05)
+		kit.paint(170, 40, 34)                             # a tool chest against the wall
+		blk(kit, s * (W - 1.0), -0.55, z - 3.0, 0.7, 1.1, 1.4)
+		kit.paint(200, 200, 205)
+		for d in 3:
+			blk(kit, s * (W - 1.37), -0.25 - d * 0.3, z - 3.0, 0.03, 0.05, 0.9)
+	kit.paint(84, 90, 100)                                 # pipe bundles along both walls
+	for s in [-1.0, 1.0]:
+		for k in 4:
+			pipe(kit, Vector3(s * (W - 0.35 - k * 0.05), -7.4 - k * 0.38, 4.0), Vector3(s * (W - 0.35 - k * 0.05), -7.4 - k * 0.38, L - 14.0), 0.13 - k * 0.015, 8)
+
+
 static func _props(kit: MeshKit) -> void:
 	# the ordnance lift: a square pad in the deck, striped round its edge, lights at the corners
 	var ex := 0.0
@@ -539,6 +607,71 @@ static func _props(kit: MeshKit) -> void:
 		blk(kit, c[0], -0.6 if c[0] != -7.4 else -1.8, c[1] + 0.2, 2.0, 1.2, c[2] * 2.0, 2.0)
 
 
+# ---------------------------------------------------------------- more of a working hangar (v1.2)
+## Each parked fighter gets a painted parking box with tie-down points, a refuelling boom from the catwalk with its
+## hose reel, and a spotlight over it; the Anvils get ordnance carts loaded with torpedoes; conduits and cable trays
+## run along the walls and roof.
+static func _details(kit: MeshKit) -> void:
+	for spot in SPOTS:
+		var x: float = spot[0]
+		var z: float = spot[1]
+		var s: float = signf(x)
+		var hx: float = 3.0 if spot[2] == 0 else 2.2                    # half size of the box round it
+		var hz: float = 2.2 if spot[2] == 0 else 3.6
+		kit.use("hull")
+		kit.paint(YELLOW.r8, YELLOW.g8, YELLOW.b8)
+		for e: float in [-1.0, 1.0]:                                     # the parking box, painted on the deck
+			blk(kit, x + e * hx, -0.012, z, 0.12, 0.02, hz * 2.0, 4.0)
+			blk(kit, x, -0.012, z + e * hz, hx * 2.0, 0.02, 0.12, 4.0)
+		kit.paint(40, 42, 46)
+		for e: float in [-1.0, 1.0]:                                     # tie-down points
+			for f: float in [-1.0, 1.0]:
+				blk(kit, x + e * (hx - 0.5), -0.02, z + f * (hz - 0.5), 0.22, 0.04, 0.22)
+		kit.paint(STRUCT.r8, STRUCT.g8, STRUCT.b8)
+		var bx: float = s * (W - 2.2)                                    # the refuelling boom off the catwalk
+		bar(kit, Vector3(bx, -CW + 0.3, z - 0.4), Vector3(x + s * 0.6, -CW + 1.4, z - 0.4), 0.22, 0.22)
+		bar(kit, Vector3(bx, -CW - 0.3, z - 0.4), Vector3(x + s * 0.6, -CW + 1.4, z - 0.4), 0.12, 0.12)
+		kit.paint(52, 54, 60)
+		kit.push()                                                       # its hose reel
+		kit.translate(bx - s * 0.6, -CW - 0.6, z - 0.4)
+		kit.rotate_y(PI * 0.5)
+		kit.cyl(0.55, 0.55, 0.4, 14, T)
+		kit.pop()
+		pipe(kit, Vector3(x + s * 0.6, -CW + 1.4, z - 0.4), Vector3(x + s * 0.4, -2.4, z - 0.9), 0.07, 6)
+		pipe(kit, Vector3(x + s * 0.4, -2.4, z - 0.9), Vector3(x + s * 0.9, -1.3, z - 1.6), 0.07, 6)
+		kit.use("lamp")                                                  # a spotlight on the catwalk's underside
+		kit.face_out(Vector3(bx - 0.5, -CW + 0.2, z - 0.5), Vector3(bx + 0.5, -CW + 0.2, z - 0.5), Vector3(bx + 0.5, -CW + 0.2, z + 0.5),
+			Vector3(bx - 0.5, -CW + 0.2, z + 0.5), Vector3(x, 0.0, z), T)
+		if spot[2] == 1:                                                 # an Anvil: an ordnance cart with torpedoes
+			kit.use("hull")
+			var cx: float = x - s * 3.6
+			kit.paint(150, 40, 34)
+			blk(kit, cx, -0.45, z + 1.2, 1.2, 0.16, 3.0)
+			kit.paint(40, 42, 46)
+			for e: float in [-1.0, 1.0]:
+				for f: float in [-1.0, 1.0]:
+					kit.push()
+					kit.translate(cx + e * 0.5, -0.18, z + 1.2 + f * 1.1)
+					kit.rotate_y(PI * 0.5)
+					kit.cyl(0.18, 0.18, 0.14, 10, T)
+					kit.pop()
+			for e: float in [-0.3, 0.3]:
+				FighterBuild._missile(kit, cx + e, -0.78, z - 0.1, 0.24, 2.7)
+	kit.use("hull")
+	kit.paint(70, 76, 86)
+	for s: float in [-1.0, 1.0]:                                         # conduits along both walls
+		for k in 3:
+			var y := -2.2 - k * 0.45
+			pipe(kit, Vector3(s * (W - 0.35), y, 4.0), Vector3(s * (W - 0.35), y, L - 6.0), 0.12 + k * 0.03, 8)
+		for i in 9:                                                      # junction boxes on them
+			blk(kit, s * (W - 0.45), -2.6, 8.0 + i * 8.0, 0.4, 1.4, 0.9)
+	kit.paint(STRUCT.r8, STRUCT.g8, STRUCT.b8)
+	for x: float in [-2.0, 2.0]:                                         # cable trays under the roof
+		blk(kit, x, -H + 1.6, L * 0.5, 0.9, 0.12, L - 10.0)
+		for i in 12:
+			bar(kit, Vector3(x, -H + 1.6, 6.0 + i * 6.0), Vector3(x, -H + 0.2, 6.0 + i * 6.0), 0.06, 0.06)
+
+
 # ---------------------------------------------------------------- the deck crew
 static func _crew_all(kit: MeshKit) -> void:
 	var vest := Color8(235, 120, 20)
@@ -552,6 +685,11 @@ static func _crew_all(kit: MeshKit) -> void:
 	_person(kit, -(W - 2.4), -CW, 28.0, PI * 0.5, vest, 0)              # one up on the catwalk
 	_person(kit, -5.2, 0.0, 38.0, -PI * 0.3, green, 0)
 	_person(kit, 3.6, 0.0, 34.0, -PI * 0.6, vest, 0)
+	_person(kit, 7.0, 0.0, 40.0, PI * 0.5, Color8(140, 60, 170), 3)        # fuel crew at the parked Kestrels
+	_person(kit, 6.6, 0.0, 23.0, PI * 0.6, Color8(140, 60, 170), 0)
+	_person(kit, -6.6, 0.0, 17.5, -PI * 0.4, red, 3)                          # ordnance crew loading the Anvils
+	_person(kit, -6.2, 0.0, 32.6, -PI * 0.5, red, 0)
+	_person(kit, -1.4, 0.0, 44.0, PI, Color8(240, 240, 240), 0)               # the catapult safety officer
 
 
 ## a person about 1.8 m tall (1 unit), facing yaw. pose 0 standing, 1 seated, 2 signalling, 3 kneeling to work
